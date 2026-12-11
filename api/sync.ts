@@ -1,3 +1,5 @@
+import { Redis } from '@upstash/redis';
+
 declare const process: {
   env: Record<string, string | undefined>;
 };
@@ -129,7 +131,7 @@ function mergeCloudStates(
   };
 }
 
-function getRedisConfig(): { url: string; token: string } | null {
+function getRedisClient(): Redis | null {
   const directPairs: [string | undefined, string | undefined][] = [
     [process.env.KV_REST_API_URL, process.env.KV_REST_API_TOKEN],
     [process.env.UPSTASH_REDIS_REST_URL, process.env.UPSTASH_REDIS_REST_TOKEN],
@@ -137,48 +139,22 @@ function getRedisConfig(): { url: string; token: string } | null {
 
   for (const [url, token] of directPairs) {
     if (url && token) {
-      return { url: url.replace(/\/$/, ''), token };
+      return new Redis({ url: url.replace(/\/$/, ''), token });
     }
   }
 
-  // Fallback: detect custom prefix REST env vars created by Vercel Storage (e.g. THUCHI_KV_REST_API_URL)
   for (const key of Object.keys(process.env)) {
     if (key.endsWith('_REST_API_URL')) {
       const tokenKey = key.replace(/_REST_API_URL$/, '_REST_API_TOKEN');
       const url = process.env[key];
       const token = process.env[tokenKey];
       if (url && token) {
-        return { url: url.replace(/\/$/, ''), token };
+        return new Redis({ url: url.replace(/\/$/, ''), token });
       }
     }
   }
 
   return null;
-}
-
-async function runRedisCommand<T>(
-  cfg: { url: string; token: string },
-  command: unknown[]
-): Promise<T> {
-  const response = await fetch(cfg.url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${cfg.token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(command),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`Upstash Redis HTTP ${response.status}${errText ? `: ${errText}` : ''}`);
-  }
-
-  const data = (await response.json()) as { result?: T; error?: string };
-  if (data.error) {
-    throw new Error(data.error);
-  }
-  return data.result as T;
 }
 
 function parseBody(rawBody: unknown): Record<string, unknown> | null {
@@ -196,26 +172,32 @@ function parseBody(rawBody: unknown): Record<string, unknown> | null {
   return null;
 }
 
-function safeParseCloudState(rawJson: string | null): CloudWorkspaceState | null {
-  if (!rawJson) return null;
-  try {
-    const parsed = JSON.parse(rawJson) as CloudWorkspaceState;
-    if (!parsed || typeof parsed !== 'object') return null;
-    return parsed;
-  } catch {
-    return null;
+function safeParseCloudState(rawValue: unknown): CloudWorkspaceState | null {
+  if (!rawValue) return null;
+  if (typeof rawValue === 'string') {
+    try {
+      const parsed = JSON.parse(rawValue) as CloudWorkspaceState;
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
   }
+  if (typeof rawValue === 'object') {
+    return rawValue as CloudWorkspaceState;
+  }
+  return null;
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
 
-  const cfg = getRedisConfig();
-  if (!cfg) {
+  const redis = getRedisClient();
+  if (!redis) {
     res.status(503).json({
       ok: false,
       configured: false,
-      error: 'Chưa kết nối Upstash Redis trong Vercel Storage (thiếu biến KV_REST_API_URL / UPSTASH_REDIS_REST_URL).',
+      error:
+        'Chưa kết nối Upstash Redis trong Vercel Storage (thiếu biến KV_REST_API_URL / UPSTASH_REDIS_REST_URL).',
     });
     return;
   }
@@ -239,8 +221,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     try {
       const redisKey = `so_thu_chi_sync:${code}`;
-      const rawJson = await runRedisCommand<string | null>(cfg, ['GET', redisKey]);
-      const state = safeParseCloudState(rawJson);
+      const rawValue = await redis.get<unknown>(redisKey);
+      const state = safeParseCloudState(rawValue);
       res.status(200).json({
         ok: true,
         configured: true,
@@ -284,11 +266,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     try {
       const redisKey = `so_thu_chi_sync:${code}`;
-      const rawExisting = await runRedisCommand<string | null>(cfg, ['GET', redisKey]);
+      const rawExisting = await redis.get<unknown>(redisKey);
       const existingState = safeParseCloudState(rawExisting);
 
       const merged = mergeCloudStates(existingState, incomingState);
-      await runRedisCommand<string>(cfg, ['SET', redisKey, JSON.stringify(merged)]);
+      await redis.set(redisKey, JSON.stringify(merged));
 
       res.status(200).json({
         ok: true,
