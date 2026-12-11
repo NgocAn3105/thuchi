@@ -1,8 +1,10 @@
 export type TransactionType = 'expense' | 'income';
 
-export type TabKey = 'expense' | 'income' | 'compare' | 'history';
+export type TabKey = 'expense' | 'income' | 'compare' | 'history' | 'backup';
 
 export type ComparePeriod = 'day' | 'week' | 'month';
+
+export type ImportMode = 'merge' | 'replace';
 
 export interface Transaction {
   id: string;

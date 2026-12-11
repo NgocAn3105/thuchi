@@ -24,8 +24,11 @@ import {
 } from './format';
 import {
   exportBackupJson,
+  loadLastBackupAt,
   loadTransactions,
+  mergeTransactions,
   parseImportJson,
+  saveLastBackupAt,
   saveTransactions,
 } from './storage';
 
@@ -182,5 +185,51 @@ describe('storage and backup serialization', () => {
     const imported = parseImportJson(json);
     expect(imported).toEqual(SAMPLE_TXS);
     expect(parseImportJson('{invalid json')).toBeNull();
+  });
+
+  it('merges imported JSON without duplicating existing IDs and normalizes simplified JSON', () => {
+    const simplified = JSON.stringify([
+      {
+        type: 'expense',
+        title: 'Cà phê sáng',
+        amount: 35000,
+        date: '2026-12-11',
+      },
+      {
+        id: '1',
+        type: 'expense',
+        title: 'Ăn sáng phở',
+        amount: 55000,
+        category: 'Ăn uống',
+        date: '2026-12-11',
+        time: '07:30',
+        createdAt: 1000,
+      },
+    ]);
+
+    const parsed = parseImportJson(simplified);
+    expect(parsed).not.toBeNull();
+    expect(parsed).toHaveLength(2);
+    expect(parsed![0].category).toBe('Khác');
+    expect(parsed![0].time).toBe('00:00');
+    expect(parsed![0].id).toBeTruthy();
+
+    const result = mergeTransactions(SAMPLE_TXS, parsed!);
+    expect(result.addedCount).toBe(1);
+    expect(result.skippedCount).toBe(1);
+    expect(result.merged).toHaveLength(SAMPLE_TXS.length + 1);
+  });
+
+  it('persists last backup timestamp', () => {
+    const mem = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+    expect(loadLastBackupAt(fakeStorage)).toBeNull();
+    saveLastBackupAt('2026-12-11T07:45:00.000Z', fakeStorage);
+    expect(loadLastBackupAt(fakeStorage)).toBe('2026-12-11T07:45:00.000Z');
   });
 });

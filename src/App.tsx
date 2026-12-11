@@ -4,16 +4,23 @@ import {
   ArrowUpCircle,
   BarChart3,
   History,
-  Settings2,
+  ShieldCheck,
 } from 'lucide-react';
-import { BackupModal } from './components/BackupModal';
+import { BackupTab } from './components/BackupTab';
 import { CompareTab } from './components/CompareTab';
 import { DailyLedgerTab } from './components/DailyLedgerTab';
 import { EditTransactionModal } from './components/EditTransactionModal';
 import { HistoryTab } from './components/HistoryTab';
-import type { TabKey, Transaction, TransactionType } from './types';
+import type { ImportMode, TabKey, Transaction, TransactionType } from './types';
 import { getCurrentTimeStr, getTodayDateStr } from './utils/date';
-import { createTransactionId, loadTransactions, saveTransactions } from './utils/storage';
+import {
+  createTransactionId,
+  loadLastBackupAt,
+  loadTransactions,
+  mergeTransactions,
+  saveLastBackupAt,
+  saveTransactions,
+} from './utils/storage';
 
 const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
   expense: {
@@ -32,14 +39,18 @@ const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
     title: 'Lịch sử thu chi',
     subtitle: 'Tra cứu & chỉnh sửa toàn bộ giao dịch',
   },
+  backup: {
+    title: 'Sao lưu & Khôi phục',
+    subtitle: 'Xuất file JSON & khôi phục khi mất dữ liệu',
+  },
 };
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('expense');
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateStr());
   const [transactions, setTransactions] = useState<Transaction[]>(() => loadTransactions());
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => loadLastBackupAt());
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
-  const [showBackupModal, setShowBackupModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -48,7 +59,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2200);
+    const timer = window.setTimeout(() => setToast(null), 2400);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -96,9 +107,25 @@ export default function App() {
     showToast('Đã xóa giao dịch');
   };
 
-  const handleImportTransactions = (imported: Transaction[]) => {
-    setTransactions(imported);
-    showToast(`Đã khôi phục ${imported.length} giao dịch`);
+  const handleImportTransactions = (imported: Transaction[], mode: ImportMode) => {
+    if (mode === 'replace') {
+      setTransactions(imported);
+      showToast(`Đã khôi phục toàn bộ ${imported.length} giao dịch`);
+      return;
+    }
+
+    const result = mergeTransactions(transactions, imported);
+    setTransactions(result.merged);
+    showToast(
+      result.skippedCount > 0
+        ? `Đã thêm ${result.addedCount} giao dịch mới (bỏ qua ${result.skippedCount} trùng)`
+        : `Đã thêm ${result.addedCount} giao dịch từ JSON`
+    );
+  };
+
+  const handleBackupCreated = (isoTimestamp: string) => {
+    setLastBackupAt(isoTimestamp);
+    saveLastBackupAt(isoTimestamp);
   };
 
   const handleClearAll = () => {
@@ -116,14 +143,17 @@ export default function App() {
           <h1 className="ios-navbar-title">{header.title}</h1>
           <div className="ios-navbar-subtitle">{header.subtitle}</div>
         </div>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => setShowBackupModal(true)}
-          aria-label="Cài đặt và sao lưu"
-        >
-          <Settings2 size={18} />
-        </button>
+        {activeTab !== 'backup' && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setActiveTab('backup')}
+            aria-label="Mở sao lưu và khôi phục JSON"
+            title="Sao lưu & Khôi phục JSON"
+          >
+            <ShieldCheck size={18} color="var(--ios-blue)" />
+          </button>
+        )}
       </header>
 
       {/* Active Tab Content */}
@@ -161,6 +191,17 @@ export default function App() {
             onDelete={handleDeleteTransaction}
           />
         )}
+
+        {activeTab === 'backup' && (
+          <BackupTab
+            transactions={transactions}
+            lastBackupAt={lastBackupAt}
+            onBackupCreated={handleBackupCreated}
+            onImport={handleImportTransactions}
+            onClearAll={handleClearAll}
+            onNotify={showToast}
+          />
+        )}
       </main>
 
       {/* Bottom iOS Tab Bar */}
@@ -170,7 +211,7 @@ export default function App() {
           className={`ios-tab-item ${activeTab === 'expense' ? 'active' : ''}`}
           onClick={() => setActiveTab('expense')}
         >
-          <ArrowUpCircle size={22} />
+          <ArrowUpCircle size={21} />
           <span>Chi tiêu</span>
         </button>
 
@@ -179,7 +220,7 @@ export default function App() {
           className={`ios-tab-item ${activeTab === 'income' ? 'active' : ''}`}
           onClick={() => setActiveTab('income')}
         >
-          <ArrowDownCircle size={22} />
+          <ArrowDownCircle size={21} />
           <span>Thu nhập</span>
         </button>
 
@@ -188,7 +229,7 @@ export default function App() {
           className={`ios-tab-item ${activeTab === 'compare' ? 'active' : ''}`}
           onClick={() => setActiveTab('compare')}
         >
-          <BarChart3 size={22} />
+          <BarChart3 size={21} />
           <span>So sánh</span>
         </button>
 
@@ -197,27 +238,27 @@ export default function App() {
           className={`ios-tab-item ${activeTab === 'history' ? 'active' : ''}`}
           onClick={() => setActiveTab('history')}
         >
-          <History size={22} />
+          <History size={21} />
           <span>Lịch sử</span>
+        </button>
+
+        <button
+          type="button"
+          className={`ios-tab-item ${activeTab === 'backup' ? 'active' : ''}`}
+          onClick={() => setActiveTab('backup')}
+        >
+          <ShieldCheck size={21} />
+          <span>Sao lưu</span>
         </button>
       </nav>
 
-      {/* Modals */}
+      {/* Edit Modal */}
       {editingTx && (
         <EditTransactionModal
           transaction={editingTx}
           onClose={() => setEditingTx(null)}
           onSave={handleUpdateTransaction}
           onDelete={handleDeleteTransaction}
-        />
-      )}
-
-      {showBackupModal && (
-        <BackupModal
-          transactions={transactions}
-          onClose={() => setShowBackupModal(false)}
-          onImport={handleImportTransactions}
-          onClearAll={handleClearAll}
         />
       )}
 

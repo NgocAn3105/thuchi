@@ -1,0 +1,593 @@
+import { useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  ClipboardCopy,
+  Download,
+  FileJson,
+  ShieldAlert,
+  Smartphone,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type { ImportMode, Transaction } from '../types';
+import { summarizeTransactions } from '../utils/analytics';
+import { formatCurrency } from '../utils/format';
+import {
+  exportBackupJson,
+  mergeTransactions,
+  parseImportJson,
+} from '../utils/storage';
+
+interface BackupTabProps {
+  transactions: Transaction[];
+  lastBackupAt: string | null;
+  onBackupCreated: (isoTimestamp: string) => void;
+  onImport: (imported: Transaction[], mode: ImportMode) => void;
+  onClearAll: () => void;
+  onNotify: (message: string) => void;
+}
+
+const SAMPLE_JSON_TEMPLATE = `[
+  {
+    "type": "expense",
+    "title": "Ăn trưa",
+    "amount": 50000,
+    "category": "Ăn uống",
+    "date": "${new Date().toISOString().slice(0, 10)}",
+    "time": "12:00"
+  },
+  {
+    "type": "income",
+    "title": "Thưởng dự án",
+    "amount": 1000000,
+    "category": "Thưởng",
+    "date": "${new Date().toISOString().slice(0, 10)}",
+    "time": "17:30"
+  }
+]`;
+
+function formatBackupTimeVi(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function BackupTab({
+  transactions,
+  lastBackupAt,
+  onBackupCreated,
+  onImport,
+  onClearAll,
+  onNotify,
+}: BackupTabProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importMode, setImportMode] = useState<ImportMode>('merge');
+  const [jsonText, setJsonText] = useState('');
+  const [fileError, setFileError] = useState('');
+  const [pendingFileItems, setPendingFileItems] = useState<{
+    fileName: string;
+    items: Transaction[];
+  } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const summary = useMemo(() => summarizeTransactions(transactions), [transactions]);
+
+  const parsedPasted = useMemo(() => {
+    const trimmed = jsonText.trim();
+    if (!trimmed) return { valid: null as Transaction[] | null, error: '' };
+    const parsed = parseImportJson(trimmed);
+    if (!parsed) {
+      return {
+        valid: null,
+        error: 'Nội dung JSON chưa đúng định dạng. Vui lòng kiểm tra lại dấu ngoặc hoặc trường dữ liệu.',
+      };
+    }
+    if (parsed.length === 0) {
+      return {
+        valid: null,
+        error: 'Không tìm thấy giao dịch hợp lệ nào (cần có type, title, amount > 0, date YYYY-MM-DD).',
+      };
+    }
+    return { valid: parsed, error: '' };
+  }, [jsonText]);
+
+  const previewItems = pendingFileItems?.items ?? parsedPasted.valid;
+  const mergePreview = useMemo(() => {
+    if (!previewItems) return null;
+    if (importMode === 'replace') {
+      return { addedCount: previewItems.length, skippedCount: 0 };
+    }
+    return mergeTransactions(transactions, previewItems);
+  }, [previewItems, importMode, transactions]);
+
+  const markBackupDone = () => {
+    onBackupCreated(new Date().toISOString());
+  };
+
+  const handleExportJson = () => {
+    const content = exportBackupJson(transactions);
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `so-thu-chi-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    markBackupDone();
+    onNotify('Đã tải file sao lưu JSON');
+  };
+
+  const handleCopyJson = async () => {
+    const content = exportBackupJson(transactions);
+    try {
+      await navigator.clipboard.writeText(content);
+      markBackupDone();
+      onNotify('Đã sao chép mã JSON vào bộ nhớ tạm');
+    } catch {
+      setJsonText(content);
+      onNotify('Đã hiển thị mã JSON ở ô bên dưới để bạn sao chép');
+    }
+  };
+
+  const handleExportCsv = () => {
+    const header = ['Ngày', 'Giờ', 'Loại', 'Danh mục', 'Thông tin', 'Số tiền (VNĐ)', 'Ghi chú'];
+    const rows = transactions.map((tx) => [
+      tx.date,
+      tx.time,
+      tx.type === 'expense' ? 'Chi' : 'Thu',
+      tx.category,
+      `"${tx.title.replace(/"/g, '""')}"`,
+      String(tx.amount),
+      `"${(tx.note ?? '').replace(/"/g, '""')}"`,
+    ]);
+    const csv = '\uFEFF' + [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `so-thu-chi-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify('Đã xuất file Excel (.CSV)');
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFileError('');
+    setPendingFileItems(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseImportJson(text);
+      if (!parsed || parsed.length === 0) {
+        setFileError('File JSON không hợp lệ hoặc không có giao dịch nào.');
+        return;
+      }
+      setPendingFileItems({ fileName: file.name, items: parsed });
+      setJsonText('');
+    } catch {
+      setFileError('Không thể đọc file này.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleApplyImport = () => {
+    if (!previewItems || previewItems.length === 0) return;
+    onImport(previewItems, importMode);
+    setPendingFileItems(null);
+    setJsonText('');
+    setFileError('');
+  };
+
+  return (
+    <>
+      {/* Status & Export Backup */}
+      <div className="ios-card">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: 10,
+          }}
+        >
+          <h2 className="section-title" style={{ margin: 0 }}>
+            Sao lưu dữ liệu
+          </h2>
+          <span
+            className="tabular"
+            style={{
+              fontSize: 12,
+              fontWeight: 700,
+              color: 'var(--ios-blue)',
+              background: 'rgba(0, 122, 255, 0.12)',
+              padding: '4px 9px',
+              borderRadius: 999,
+            }}
+          >
+            {transactions.length} giao dịch
+          </span>
+        </div>
+
+        <div
+          style={{
+            background: 'var(--bg-input)',
+            borderRadius: 12,
+            padding: '10px 12px',
+            marginBottom: 12,
+            fontSize: 13,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Tổng thu đã lưu:</span>
+            <strong className="tabular" style={{ color: 'var(--ios-green)' }}>
+              +{formatCurrency(summary.incomeTotal)}
+            </strong>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Tổng chi đã lưu:</span>
+            <strong className="tabular" style={{ color: 'var(--ios-red)' }}>
+              -{formatCurrency(summary.expenseTotal)}
+            </strong>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Sao lưu gần nhất:</span>
+            <strong className="tabular">
+              {lastBackupAt ? formatBackupTimeVi(lastBackupAt) : 'Chưa sao lưu'}
+            </strong>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <button
+            type="button"
+            className="primary-btn blue"
+            onClick={handleExportJson}
+            disabled={transactions.length === 0}
+          >
+            <Download size={17} />
+            <span>Tải file sao lưu (.JSON)</span>
+          </button>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              className="primary-btn"
+              onClick={handleCopyJson}
+              disabled={transactions.length === 0}
+              style={{
+                background: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+                fontSize: 14,
+                padding: '12px 10px',
+              }}
+            >
+              <ClipboardCopy size={16} />
+              <span>Copy mã JSON</span>
+            </button>
+
+            <button
+              type="button"
+              className="primary-btn"
+              onClick={handleExportCsv}
+              disabled={transactions.length === 0}
+              style={{
+                background: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+                fontSize: 14,
+                padding: '12px 10px',
+              }}
+            >
+              <Download size={16} />
+              <span>Xuất Excel (.CSV)</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Restore / Add Lost Data via JSON */}
+      <div className="ios-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <FileJson size={18} color="var(--ios-blue)" />
+          <h2 className="section-title" style={{ margin: 0 }}>
+            Khôi phục / Thêm dữ liệu bằng JSON
+          </h2>
+        </div>
+        <p
+          style={{
+            margin: '0 0 12px',
+            fontSize: 13,
+            color: 'var(--text-secondary)',
+            lineHeight: 1.45,
+          }}
+        >
+          Dùng khi lỡ xóa dữ liệu trình duyệt, chuyển sang iPhone mới, hoặc muốn thêm lại các khoản đã lưu từ file JSON.
+        </p>
+
+        {/* Import Mode Segmented Control */}
+        <div className="field-group">
+          <span className="field-label">Chế độ nhập dữ liệu</span>
+          <div className="ios-segmented">
+            <button
+              type="button"
+              className={`ios-seg-btn ${importMode === 'merge' ? 'active' : ''}`}
+              onClick={() => setImportMode('merge')}
+            >
+              Gộp thêm (Giữ cũ)
+            </button>
+            <button
+              type="button"
+              className={`ios-seg-btn ${importMode === 'replace' ? 'active' : ''}`}
+              onClick={() => setImportMode('replace')}
+            >
+              Thay thế toàn bộ
+            </button>
+          </div>
+          <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+            {importMode === 'merge'
+              ? 'Thêm các giao dịch chưa có vào sổ hiện tại, tự động bỏ qua giao dịch trùng ID.'
+              : 'Thay thế toàn bộ dữ liệu hiện tại trên máy bằng dữ liệu trong JSON.'}
+          </span>
+        </div>
+
+        {/* Option 1: Upload JSON file */}
+        <div className="field-group">
+          <span className="field-label">Cách 1: Chọn file sao lưu (.JSON)</span>
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() => fileInputRef.current?.click()}
+            style={{
+              background: 'rgba(0, 122, 255, 0.12)',
+              color: 'var(--ios-blue)',
+            }}
+          >
+            <Upload size={17} />
+            <span>Chọn file .JSON từ máy / iCloud</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json,text/plain"
+            style={{ display: 'none' }}
+            onChange={handleFileChange}
+          />
+          {fileError && (
+            <p style={{ color: 'var(--ios-red)', fontSize: 13, margin: '4px 0 0' }}>
+              {fileError}
+            </p>
+          )}
+        </div>
+
+        {/* Option 2: Paste JSON text */}
+        <div className="field-group" style={{ marginBottom: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <label className="field-label" htmlFor="json-paste-area">
+              Cách 2: Dán trực tiếp mã JSON
+            </label>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingFileItems(null);
+                  setJsonText(SAMPLE_JSON_TEMPLATE);
+                }}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--ios-blue)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: 0,
+                  cursor: 'pointer',
+                }}
+              >
+                Xem mẫu JSON
+              </button>
+              {(jsonText || pendingFileItems) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJsonText('');
+                    setPendingFileItems(null);
+                    setFileError('');
+                  }}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--ios-red)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    padding: 0,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Xóa trắng
+                </button>
+              )}
+            </div>
+          </div>
+
+          <textarea
+            id="json-paste-area"
+            className="ios-input ios-textarea"
+            rows={5}
+            placeholder='Dán nội dung file backup .json hoặc danh sách [{"type":"expense","title":"...","amount":50000,"date":"2026-12-11"}] tại đây...'
+            value={jsonText}
+            onChange={(e) => {
+              setPendingFileItems(null);
+              setFileError('');
+              setJsonText(e.target.value);
+            }}
+          />
+          {parsedPasted.error && (
+            <p style={{ color: 'var(--ios-red)', fontSize: 13, margin: '4px 0 0' }}>
+              {parsedPasted.error}
+            </p>
+          )}
+        </div>
+
+        {/* Preview & Apply Button */}
+        {previewItems && mergePreview && (
+          <div
+            style={{
+              background: 'rgba(52, 199, 89, 0.12)',
+              borderRadius: 12,
+              padding: 12,
+              marginBottom: 10,
+              fontSize: 13,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: 'var(--ios-green)', marginBottom: 4 }}>
+              <CheckCircle2 size={16} />
+              <span>
+                {pendingFileItems
+                  ? `File "${pendingFileItems.fileName}" hợp lệ`
+                  : 'Mã JSON hợp lệ'}
+              </span>
+            </div>
+            <div style={{ color: 'var(--text-primary)', lineHeight: 1.5 }}>
+              Tìm thấy <strong>{previewItems.length}</strong> giao dịch.{' '}
+              {importMode === 'merge' ? (
+                <>
+                  Sẽ thêm mới <strong>{mergePreview.addedCount}</strong> khoản
+                  {mergePreview.skippedCount > 0
+                    ? ` (bỏ qua ${mergePreview.skippedCount} khoản đã có)`
+                    : ''}
+                  .
+                </>
+              ) : (
+                <>Sẽ thay thế toàn bộ dữ liệu hiện tại bằng {previewItems.length} khoản này.</>
+              )}
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="primary-btn income"
+          disabled={!previewItems || previewItems.length === 0 || (importMode === 'merge' && mergePreview?.addedCount === 0)}
+          onClick={handleApplyImport}
+        >
+          <Upload size={17} />
+          <span>
+            {importMode === 'merge'
+              ? 'Xác nhận thêm dữ liệu từ JSON'
+              : 'Xác nhận khôi phục toàn bộ'}
+          </span>
+        </button>
+      </div>
+
+      {/* iOS Home Screen Guide */}
+      <div className="ios-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <Smartphone size={18} color="var(--ios-blue)" />
+          <h2 className="section-title" style={{ margin: 0 }}>
+            Cài lên Màn hình chính iPhone
+          </h2>
+        </div>
+        <ol
+          style={{
+            margin: 0,
+            paddingLeft: 18,
+            fontSize: 13,
+            lineHeight: 1.6,
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <li>Mở web app này bằng trình duyệt <strong>Safari</strong> trên iPhone.</li>
+          <li>
+            Bấm nút <strong>Chia sẻ (Share)</strong> hình ô vuông mũi tên lên ở thanh dưới.
+          </li>
+          <li>
+            Chọn <strong>Thêm vào MH chính (Add to Home Screen)</strong> → <strong>Thêm</strong>.
+          </li>
+        </ol>
+      </div>
+
+      {/* Danger Zone */}
+      <div className="ios-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+          <ShieldAlert size={18} color="var(--ios-red)" />
+          <h2 className="section-title" style={{ margin: 0, color: 'var(--ios-red)' }}>
+            Quản lý dữ liệu
+          </h2>
+        </div>
+
+        {!confirmClear ? (
+          <button
+            type="button"
+            onClick={() => setConfirmClear(true)}
+            disabled={transactions.length === 0}
+            style={{
+              width: '100%',
+              border: 'none',
+              borderRadius: 12,
+              padding: 12,
+              background: 'rgba(255, 59, 48, 0.1)',
+              color: 'var(--ios-red)',
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              opacity: transactions.length === 0 ? 0.45 : 1,
+            }}
+          >
+            <Trash2 size={16} />
+            Xóa toàn bộ dữ liệu trên máy
+          </button>
+        ) : (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => setConfirmClear(false)}
+              style={{
+                flex: 1,
+                border: 'none',
+                borderRadius: 12,
+                padding: 12,
+                background: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClearAll();
+                setConfirmClear(false);
+              }}
+              style={{
+                flex: 1,
+                border: 'none',
+                borderRadius: 12,
+                padding: 12,
+                background: 'var(--ios-red)',
+                color: '#fff',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Xác nhận xóa hết
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
