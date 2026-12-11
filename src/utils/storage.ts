@@ -1,9 +1,16 @@
-import type { Transaction } from '../types';
+import type { Transaction, UserProfile } from '../types';
 
 export const STORAGE_KEY = 'so_thu_chi_transactions_v1';
 export const LAST_BACKUP_KEY = 'so_thu_chi_last_backup_v1';
+export const USERS_STORAGE_KEY = 'so_thu_chi_users_v1';
+export const ACTIVE_USER_STORAGE_KEY = 'so_thu_chi_active_user_v1';
 
-interface StorageLike {
+export const DEFAULT_USERS: UserProfile[] = [
+  { id: 'an', name: 'An', avatar: '🧑🏻', color: '#007AFF' },
+  { id: 'bee', name: 'Bee', avatar: '🐝', color: '#FF9500' },
+];
+
+export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }
@@ -76,6 +83,79 @@ function normalizeImportedTransaction(item: unknown): Transaction | null {
   };
 }
 
+export function getUserTransactionsKey(userId: string): string {
+  return `so_thu_chi_tx_${userId}_v1`;
+}
+
+export function getUserBackupKey(userId: string): string {
+  return `so_thu_chi_last_backup_${userId}_v1`;
+}
+
+export function loadUsers(storage: StorageLike | null = getBrowserStorage()): UserProfile[] {
+  if (!storage) return DEFAULT_USERS;
+  try {
+    const raw = storage.getItem(USERS_STORAGE_KEY);
+    if (!raw) return DEFAULT_USERS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length < 2) return DEFAULT_USERS;
+
+    const valid = parsed.filter(
+      (u): u is UserProfile =>
+        Boolean(u) &&
+        typeof u === 'object' &&
+        typeof u.id === 'string' &&
+        typeof u.name === 'string' &&
+        u.name.trim().length > 0 &&
+        typeof u.avatar === 'string' &&
+        typeof u.color === 'string'
+    );
+    return valid.length >= 2 ? valid : DEFAULT_USERS;
+  } catch {
+    return DEFAULT_USERS;
+  }
+}
+
+export function saveUsers(
+  users: UserProfile[],
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadActiveUserId(
+  users: UserProfile[],
+  storage: StorageLike | null = getBrowserStorage()
+): string {
+  const fallback = users[0]?.id ?? DEFAULT_USERS[0].id;
+  if (!storage) return fallback;
+  try {
+    const stored = storage.getItem(ACTIVE_USER_STORAGE_KEY);
+    if (stored && users.some((u) => u.id === stored)) {
+      return stored;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveActiveUserId(
+  userId: string,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(ACTIVE_USER_STORAGE_KEY, userId);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function loadTransactions(storage: StorageLike | null = getBrowserStorage()): Transaction[] {
   if (!storage) return [];
   try {
@@ -102,32 +182,82 @@ export function saveTransactions(
   }
 }
 
-export function loadLastBackupAt(storage: StorageLike | null = getBrowserStorage()): string | null {
+export function loadUserTransactions(
+  userId: string,
+  storage: StorageLike | null = getBrowserStorage()
+): Transaction[] {
+  if (!storage) return [];
+  try {
+    const userKey = getUserTransactionsKey(userId);
+    const raw = storage.getItem(userKey);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter(isValidTransaction) : [];
+    }
+
+    // One-time migration: preserve legacy single-user transactions under primary user "an"
+    if (userId === 'an') {
+      const legacy = loadTransactions(storage);
+      if (legacy.length > 0) {
+        storage.setItem(userKey, JSON.stringify(legacy));
+      }
+      return legacy;
+    }
+
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveUserTransactions(
+  userId: string,
+  transactions: Transaction[],
+  storage: StorageLike | null = getBrowserStorage()
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(getUserTransactionsKey(userId), JSON.stringify(transactions));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadUserLastBackupAt(
+  userId: string,
+  storage: StorageLike | null = getBrowserStorage()
+): string | null {
   if (!storage) return null;
   try {
-    return storage.getItem(LAST_BACKUP_KEY);
+    const val = storage.getItem(getUserBackupKey(userId));
+    if (val) return val;
+    if (userId === 'an') return storage.getItem(LAST_BACKUP_KEY);
+    return null;
   } catch {
     return null;
   }
 }
 
-export function saveLastBackupAt(
+export function saveUserLastBackupAt(
+  userId: string,
   isoString: string,
   storage: StorageLike | null = getBrowserStorage()
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(LAST_BACKUP_KEY, isoString);
+    storage.setItem(getUserBackupKey(userId), isoString);
   } catch {
     // Ignore storage errors
   }
 }
 
-export function exportBackupJson(transactions: Transaction[]): string {
+export function exportBackupJson(transactions: Transaction[], userName?: string): string {
   return JSON.stringify(
     {
       app: 'so-thu-chi-ios',
       version: 1,
+      userName: userName ?? undefined,
       exportedAt: new Date().toISOString(),
       totalCount: transactions.length,
       transactions,

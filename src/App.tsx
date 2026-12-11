@@ -4,6 +4,7 @@ import {
   ArrowUpCircle,
   BarChart3,
   History,
+  Pencil,
   ShieldCheck,
 } from 'lucide-react';
 import { BackupTab } from './components/BackupTab';
@@ -11,15 +12,26 @@ import { CompareTab } from './components/CompareTab';
 import { DailyLedgerTab } from './components/DailyLedgerTab';
 import { EditTransactionModal } from './components/EditTransactionModal';
 import { HistoryTab } from './components/HistoryTab';
-import type { ImportMode, TabKey, Transaction, TransactionType } from './types';
+import { UserProfileModal } from './components/UserProfileModal';
+import type {
+  ImportMode,
+  TabKey,
+  Transaction,
+  TransactionType,
+  UserProfile,
+} from './types';
 import { getCurrentTimeStr, getTodayDateStr } from './utils/date';
 import {
   createTransactionId,
-  loadLastBackupAt,
-  loadTransactions,
+  loadActiveUserId,
+  loadUserLastBackupAt,
+  loadUserTransactions,
+  loadUsers,
   mergeTransactions,
-  saveLastBackupAt,
-  saveTransactions,
+  saveActiveUserId,
+  saveUserLastBackupAt,
+  saveUserTransactions,
+  saveUsers,
 } from './utils/storage';
 
 const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
@@ -46,16 +58,35 @@ const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
 };
 
 export default function App() {
+  const [users, setUsers] = useState<UserProfile[]>(() => loadUsers());
+  const [activeUserId, setActiveUserId] = useState<string>(() =>
+    loadActiveUserId(loadUsers())
+  );
   const [activeTab, setActiveTab] = useState<TabKey>('expense');
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateStr());
-  const [transactions, setTransactions] = useState<Transaction[]>(() => loadTransactions());
-  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => loadLastBackupAt());
+  const [transactions, setTransactions] = useState<Transaction[]>(() =>
+    loadUserTransactions(loadActiveUserId(loadUsers()))
+  );
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() =>
+    loadUserLastBackupAt(loadActiveUserId(loadUsers()))
+  );
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [showUserModal, setShowUserModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const activeUser = users.find((u) => u.id === activeUserId) ?? users[0];
+
   useEffect(() => {
-    saveTransactions(transactions);
-  }, [transactions]);
+    saveUsers(users);
+  }, [users]);
+
+  useEffect(() => {
+    saveActiveUserId(activeUserId);
+  }, [activeUserId]);
+
+  useEffect(() => {
+    saveUserTransactions(activeUserId, transactions);
+  }, [activeUserId, transactions]);
 
   useEffect(() => {
     if (!toast) return;
@@ -64,6 +95,25 @@ export default function App() {
   }, [toast]);
 
   const showToast = (message: string) => setToast(message);
+
+  const handleSwitchUser = (nextUserId: string) => {
+    if (nextUserId === activeUserId) return;
+    // Persist current user's data before loading next user
+    saveUserTransactions(activeUserId, transactions);
+    const nextUser = users.find((u) => u.id === nextUserId);
+    setActiveUserId(nextUserId);
+    setTransactions(loadUserTransactions(nextUserId));
+    setLastBackupAt(loadUserLastBackupAt(nextUserId));
+    setEditingTx(null);
+    if (nextUser) {
+      showToast(`Đã chuyển sang sổ của ${nextUser.name}`);
+    }
+  };
+
+  const handleUpdateUsers = (updatedUsers: UserProfile[]) => {
+    setUsers(updatedUsers);
+    showToast('Đã cập nhật tên tài khoản');
+  };
 
   const handleAddTransaction = (payload: {
     type: TransactionType;
@@ -88,8 +138,8 @@ export default function App() {
     setTransactions((prev) => [newTx, ...prev]);
     showToast(
       payload.type === 'expense'
-        ? `Đã lưu khoản chi "${payload.title}"`
-        : `Đã lưu thu nhập "${payload.title}"`
+        ? `Đã lưu khoản chi "${payload.title}" (${activeUser.name})`
+        : `Đã lưu thu nhập "${payload.title}" (${activeUser.name})`
     );
   };
 
@@ -110,7 +160,7 @@ export default function App() {
   const handleImportTransactions = (imported: Transaction[], mode: ImportMode) => {
     if (mode === 'replace') {
       setTransactions(imported);
-      showToast(`Đã khôi phục toàn bộ ${imported.length} giao dịch`);
+      showToast(`Đã khôi phục ${imported.length} giao dịch cho ${activeUser.name}`);
       return;
     }
 
@@ -118,42 +168,77 @@ export default function App() {
     setTransactions(result.merged);
     showToast(
       result.skippedCount > 0
-        ? `Đã thêm ${result.addedCount} giao dịch mới (bỏ qua ${result.skippedCount} trùng)`
-        : `Đã thêm ${result.addedCount} giao dịch từ JSON`
+        ? `Đã thêm ${result.addedCount} giao dịch mới cho ${activeUser.name} (bỏ qua ${result.skippedCount} trùng)`
+        : `Đã thêm ${result.addedCount} giao dịch từ JSON cho ${activeUser.name}`
     );
   };
 
   const handleBackupCreated = (isoTimestamp: string) => {
     setLastBackupAt(isoTimestamp);
-    saveLastBackupAt(isoTimestamp);
+    saveUserLastBackupAt(activeUserId, isoTimestamp);
   };
 
   const handleClearAll = () => {
     setTransactions([]);
-    showToast('Đã xóa toàn bộ dữ liệu');
+    showToast(`Đã xóa dữ liệu của ${activeUser.name}`);
   };
 
   const header = TAB_TITLES[activeTab];
 
   return (
     <div className="app-shell">
-      {/* Top iOS Navigation Bar */}
+      {/* Top iOS Navigation Bar + User Switcher */}
       <header className="ios-navbar">
-        <div>
-          <h1 className="ios-navbar-title">{header.title}</h1>
-          <div className="ios-navbar-subtitle">{header.subtitle}</div>
+        <div className="ios-navbar-top">
+          <div>
+            <h1 className="ios-navbar-title">
+              {header.title} · {activeUser.name}
+            </h1>
+            <div className="ios-navbar-subtitle">{header.subtitle}</div>
+          </div>
+          {activeTab !== 'backup' && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setActiveTab('backup')}
+              aria-label="Mở sao lưu và khôi phục JSON"
+              title="Sao lưu & Khôi phục JSON"
+            >
+              <ShieldCheck size={18} color="var(--ios-blue)" />
+            </button>
+          )}
         </div>
-        {activeTab !== 'backup' && (
+
+        {/* 1-Tap Switcher between An & Bee + Rename */}
+        <div className="user-switcher-bar">
+          <div className="user-pills-seg" role="tablist" aria-label="Chọn người dùng">
+            {users.map((user) => {
+              const isActive = user.id === activeUser.id;
+              return (
+                <button
+                  key={user.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`user-pill-btn ${isActive ? 'active' : ''}`}
+                  onClick={() => handleSwitchUser(user.id)}
+                >
+                  <span>{user.avatar}</span>
+                  <span className="user-pill-name">{user.name}</span>
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
-            className="icon-btn"
-            onClick={() => setActiveTab('backup')}
-            aria-label="Mở sao lưu và khôi phục JSON"
-            title="Sao lưu & Khôi phục JSON"
+            className="user-edit-chip"
+            onClick={() => setShowUserModal(true)}
+            aria-label="Đổi tên người dùng"
           >
-            <ShieldCheck size={18} color="var(--ios-blue)" />
+            <Pencil size={13} />
+            <span>Đổi tên</span>
           </button>
-        )}
+        </div>
       </header>
 
       {/* Active Tab Content */}
@@ -194,6 +279,7 @@ export default function App() {
 
         {activeTab === 'backup' && (
           <BackupTab
+            activeUserName={activeUser.name}
             transactions={transactions}
             lastBackupAt={lastBackupAt}
             onBackupCreated={handleBackupCreated}
@@ -252,13 +338,23 @@ export default function App() {
         </button>
       </nav>
 
-      {/* Edit Modal */}
+      {/* Modals */}
       {editingTx && (
         <EditTransactionModal
           transaction={editingTx}
           onClose={() => setEditingTx(null)}
           onSave={handleUpdateTransaction}
           onDelete={handleDeleteTransaction}
+        />
+      )}
+
+      {showUserModal && (
+        <UserProfileModal
+          users={users}
+          activeUserId={activeUser.id}
+          onSelectUser={handleSwitchUser}
+          onUpdateUsers={handleUpdateUsers}
+          onClose={() => setShowUserModal(false)}
         />
       )}
 

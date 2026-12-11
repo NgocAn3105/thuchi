@@ -23,13 +23,20 @@ import {
   parseAmountInput,
 } from './format';
 import {
+  DEFAULT_USERS,
   exportBackupJson,
-  loadLastBackupAt,
+  loadActiveUserId,
   loadTransactions,
+  loadUserLastBackupAt,
+  loadUserTransactions,
+  loadUsers,
   mergeTransactions,
   parseImportJson,
-  saveLastBackupAt,
+  saveActiveUserId,
   saveTransactions,
+  saveUserLastBackupAt,
+  saveUserTransactions,
+  saveUsers,
 } from './storage';
 
 const SAMPLE_TXS: Transaction[] = [
@@ -228,8 +235,44 @@ describe('storage and backup serialization', () => {
         mem.set(k, v);
       },
     };
-    expect(loadLastBackupAt(fakeStorage)).toBeNull();
-    saveLastBackupAt('2026-12-11T07:45:00.000Z', fakeStorage);
-    expect(loadLastBackupAt(fakeStorage)).toBe('2026-12-11T07:45:00.000Z');
+    expect(loadUserLastBackupAt('an', fakeStorage)).toBeNull();
+    saveUserLastBackupAt('an', '2026-12-11T07:45:00.000Z', fakeStorage);
+    expect(loadUserLastBackupAt('an', fakeStorage)).toBe('2026-12-11T07:45:00.000Z');
+    expect(loadUserLastBackupAt('bee', fakeStorage)).toBeNull();
+  });
+
+  it('isolates transactions per user, migrates legacy data to An, and allows renaming', () => {
+    const mem = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+
+    // Default users: An & Bee
+    const initialUsers = loadUsers(fakeStorage);
+    expect(initialUsers.map((u) => u.name)).toEqual(['An', 'Bee']);
+    expect(loadActiveUserId(initialUsers, fakeStorage)).toBe('an');
+
+    // Legacy single-user data migrates into 'an' while 'bee' stays empty
+    saveTransactions([SAMPLE_TXS[0]], fakeStorage);
+    expect(loadUserTransactions('an', fakeStorage)).toEqual([SAMPLE_TXS[0]]);
+    expect(loadUserTransactions('bee', fakeStorage)).toEqual([]);
+
+    // Saving for 'bee' does not overwrite 'an'
+    saveUserTransactions('bee', [SAMPLE_TXS[4]], fakeStorage);
+    expect(loadUserTransactions('an', fakeStorage)).toEqual([SAMPLE_TXS[0]]);
+    expect(loadUserTransactions('bee', fakeStorage)).toEqual([SAMPLE_TXS[4]]);
+
+    // Renaming users and switching active user persists
+    const renamed = DEFAULT_USERS.map((u) =>
+      u.id === 'bee' ? { ...u, name: 'Bé Ong' } : u
+    );
+    saveUsers(renamed, fakeStorage);
+    saveActiveUserId('bee', fakeStorage);
+    const loadedUsers = loadUsers(fakeStorage);
+    expect(loadedUsers[1].name).toBe('Bé Ong');
+    expect(loadActiveUserId(loadedUsers, fakeStorage)).toBe('bee');
   });
 });

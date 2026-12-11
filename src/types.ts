@@ -6,6 +6,13 @@ export type ComparePeriod = 'day' | 'week' | 'month';
 
 export type ImportMode = 'merge' | 'replace';
 
+export interface UserProfile {
+  id: string;
+  name: string;
+  avatar: string;
+  color: string;
+}
+
 export interface Transaction {
   id: string;
   type: TransactionType;

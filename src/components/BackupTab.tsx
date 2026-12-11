@@ -19,6 +19,7 @@ import {
 } from '../utils/storage';
 
 interface BackupTabProps {
+  activeUserName: string;
   transactions: Transaction[];
   lastBackupAt: string | null;
   onBackupCreated: (isoTimestamp: string) => void;
@@ -59,6 +60,7 @@ function formatBackupTimeVi(iso: string): string {
 }
 
 export function BackupTab({
+  activeUserName,
   transactions,
   lastBackupAt,
   onBackupCreated,
@@ -111,20 +113,26 @@ export function BackupTab({
   };
 
   const handleExportJson = () => {
-    const content = exportBackupJson(transactions);
+    const content = exportBackupJson(transactions, activeUserName);
     const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
+    const safeName = activeUserName
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'user';
     const a = document.createElement('a');
     a.href = url;
-    a.download = `so-thu-chi-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `so-thu-chi-${safeName}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     markBackupDone();
-    onNotify('Đã tải file sao lưu JSON');
+    onNotify(`Đã tải file sao lưu JSON của ${activeUserName}`);
   };
 
   const handleCopyJson = async () => {
-    const content = exportBackupJson(transactions);
+    const content = exportBackupJson(transactions, activeUserName);
     try {
       await navigator.clipboard.writeText(content);
       markBackupDone();
@@ -199,7 +207,7 @@ export function BackupTab({
           }}
         >
           <h2 className="section-title" style={{ margin: 0 }}>
-            Sao lưu dữ liệu
+            Sao lưu dữ liệu · {activeUserName}
           </h2>
           <span
             className="tabular"
