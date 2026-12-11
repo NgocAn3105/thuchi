@@ -94,6 +94,7 @@ export default function App() {
 
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [showUserModal, setShowUserModal] = useState(false);
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const activeUser = users.find((u) => u.id === activeUserId) ?? users[0];
@@ -402,11 +403,21 @@ export default function App() {
       {/* Top iOS Navigation Bar + User Switcher */}
       <header className="ios-navbar">
         <div className="ios-navbar-top">
-          <div>
-            <h1 className="ios-navbar-title">
-              {header.title} · {activeUser.name}
-            </h1>
-            <div className="ios-navbar-subtitle">{header.subtitle}</div>
+          <div className="app-brand-wrap">
+            <button
+              type="button"
+              className="app-brand-thumb-btn"
+              onClick={() => setShowPhotoModal(true)}
+              aria-label="Xem ảnh chính của ứng dụng"
+            >
+              <img src="/anhnen.png" alt="Ảnh chính" className="app-brand-thumb" />
+            </button>
+            <div style={{ minWidth: 0 }}>
+              <h1 className="ios-navbar-title">
+                {header.title} · {activeUser.name}
+              </h1>
+              <div className="ios-navbar-subtitle">{header.subtitle}</div>
+            </div>
           </div>
 
           <button
@@ -586,6 +597,37 @@ export default function App() {
           onUpdateUsers={handleUpdateUsers}
           onClose={() => setShowUserModal(false)}
         />
+      )}
+
+      {showPhotoModal && (
+        <div className="modal-backdrop" onClick={() => setShowPhotoModal(false)}>
+          <div
+            className="modal-sheet"
+            style={{ textAlign: 'center', paddingBottom: 'calc(24px + var(--safe-bottom))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sheet-handle" />
+            <img
+              src="/anhnen.png"
+              alt="Ảnh chính Sổ Thu Chi"
+              style={{
+                width: '100%',
+                maxHeight: '65dvh',
+                objectFit: 'contain',
+                borderRadius: 20,
+                display: 'block',
+                margin: '0 auto 14px',
+              }}
+            />
+            <button
+              type="button"
+              className="primary-btn blue"
+              onClick={() => setShowPhotoModal(false)}
+            >
+              Đóng
+            </button>
+          </div>
+        </div>
       )}
 
       {toast && <div className="toast-banner">{toast}</div>}

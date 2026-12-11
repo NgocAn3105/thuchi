@@ -1,18 +1,19 @@
 :root {
   --bg-grouped: #f2f2f7;
-  --bg-card: #ffffff;
-  --bg-secondary: #e5e5ea;
-  --bg-input: #f2f2f7;
-  --bg-bar: rgba(249, 249, 251, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.88);
+  --bg-secondary: rgba(229, 229, 234, 0.85);
+  --bg-input: rgba(242, 242, 247, 0.9);
+  --bg-bar: rgba(249, 249, 251, 0.82);
+  --bg-wallpaper-overlay: rgba(242, 242, 247, 0.72);
   --text-primary: #1c1c1e;
-  --text-secondary: #6e6e73;
+  --text-secondary: #5c5c62;
   --text-tertiary: #8e8e93;
   --separator: rgba(60, 60, 67, 0.14);
   --ios-blue: #007aff;
   --ios-red: #ff3b30;
   --ios-green: #34c759;
   --ios-orange: #ff9500;
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.04);
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.06);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -20,10 +21,11 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg-grouped: #000000;
-    --bg-card: #1c1c1e;
-    --bg-secondary: #2c2c2e;
-    --bg-input: #2c2c2e;
-    --bg-bar: rgba(28, 28, 30, 0.86);
+    --bg-card: rgba(28, 28, 30, 0.86);
+    --bg-secondary: rgba(44, 44, 46, 0.88);
+    --bg-input: rgba(44, 44, 46, 0.9);
+    --bg-bar: rgba(28, 28, 30, 0.82);
+    --bg-wallpaper-overlay: rgba(0, 0, 0, 0.72);
     --text-primary: #ffffff;
     --text-secondary: #aeaeb2;
     --text-tertiary: #8e8e93;
@@ -32,7 +34,7 @@
     --ios-red: #ff453a;
     --ios-green: #30d158;
     --ios-orange: #ff9f0a;
-    --shadow-card: 0 2px 14px rgba(0, 0, 0, 0.35);
+    --shadow-card: 0 2px 14px rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -68,9 +70,48 @@ select {
   max-width: 500px;
   margin: 0 auto;
   background-color: var(--bg-grouped);
+  background-image: linear-gradient(
+      var(--bg-wallpaper-overlay),
+      var(--bg-wallpaper-overlay)
+    ),
+    url('/anhnen.png');
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
   display: flex;
   flex-direction: column;
   position: relative;
+}
+
+.app-brand-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.app-brand-thumb-btn {
+  border: 1.5px solid rgba(255, 255, 255, 0.8);
+  padding: 0;
+  border-radius: 12px;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  flex-shrink: 0;
+  cursor: pointer;
+  background: var(--bg-card);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+
+.app-brand-thumb-btn:active {
+  transform: scale(0.94);
+}
+
+.app-brand-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 @media (min-width: 520px) {
@@ -217,6 +258,8 @@ select {
 /* iOS Cards */
 .ios-card {
   background: var(--bg-card);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-radius: 16px;
   padding: 16px;
   box-shadow: var(--shadow-card);
