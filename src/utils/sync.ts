@@ -1,4 +1,4 @@
-import type { CloudWorkspaceState, Transaction, UserProfile } from '../types';
+import type { CloudWorkspaceState, Transaction, UserProfile } from '../types.js';
 
 function getTxTimestamp(tx: Transaction): number {
   return tx.updatedAt ?? tx.createdAt;

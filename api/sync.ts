@@ -1,5 +1,5 @@
-import type { CloudWorkspaceState } from '../src/types';
-import { mergeCloudStates, normalizeSyncCode } from '../src/utils/sync';
+import type { CloudWorkspaceState } from '../src/types.js';
+import { mergeCloudStates, normalizeSyncCode } from '../src/utils/sync.js';
 
 declare const process: {
   env: Record<string, string | undefined>;
