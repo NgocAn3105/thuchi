@@ -160,12 +160,21 @@ export default function App() {
         body: JSON.stringify({ code, state: localState }),
       });
 
-      const payload = (await response.json()) as {
+      const rawText = await response.text();
+      let payload: {
         ok?: boolean;
         configured?: boolean;
         state?: CloudWorkspaceState;
         error?: string;
-      };
+      } = {};
+      try {
+        payload = JSON.parse(rawText) as typeof payload;
+      } catch {
+        payload = {
+          ok: false,
+          error: `Máy chủ trả về mã ${response.status} (không phải JSON). Hãy kiểm tra Logs trên Vercel.`,
+        };
+      }
 
       if (!response.ok || !payload.ok || !payload.state) {
         if (payload.configured === false || response.status === 503) {
