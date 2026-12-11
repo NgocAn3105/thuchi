@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
   BarChart3,
+  Cloud,
+  CloudOff,
   History,
   Pencil,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { BackupTab } from './components/BackupTab';
@@ -14,7 +17,9 @@ import { EditTransactionModal } from './components/EditTransactionModal';
 import { HistoryTab } from './components/HistoryTab';
 import { UserProfileModal } from './components/UserProfileModal';
 import type {
+  CloudWorkspaceState,
   ImportMode,
+  SyncStatus,
   TabKey,
   Transaction,
   TransactionType,
@@ -22,16 +27,25 @@ import type {
 } from './types';
 import { getCurrentTimeStr, getTodayDateStr } from './utils/date';
 import {
+  applyCloudWorkspaceState,
+  buildCloudWorkspaceState,
   createTransactionId,
   loadActiveUserId,
+  loadDeletedIds,
+  loadLastSyncAt,
+  loadSyncCode,
   loadUserLastBackupAt,
   loadUserTransactions,
   loadUsers,
   mergeTransactions,
   saveActiveUserId,
+  saveDeletedIds,
+  saveLastSyncAt,
+  saveSyncCode,
   saveUserLastBackupAt,
   saveUserTransactions,
   saveUsers,
+  saveUsersUpdatedAt,
 } from './utils/storage';
 
 const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
@@ -52,8 +66,8 @@ const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
     subtitle: 'Tra cứu & chỉnh sửa toàn bộ giao dịch',
   },
   backup: {
-    title: 'Sao lưu & Khôi phục',
-    subtitle: 'Xuất file JSON & khôi phục khi mất dữ liệu',
+    title: 'Đồng bộ & Sao lưu',
+    subtitle: 'Tự động đồng bộ thiết bị & sao lưu JSON',
   },
 };
 
@@ -70,11 +84,31 @@ export default function App() {
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(() =>
     loadUserLastBackupAt(loadActiveUserId(loadUsers()))
   );
+  const [syncCode, setSyncCode] = useState<string>(() => loadSyncCode());
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    loadSyncCode() ? 'syncing' : 'disabled'
+  );
+  const [syncError, setSyncError] = useState('');
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(() => loadLastSyncAt());
+  const [localChangeTick, setLocalChangeTick] = useState(0);
+
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [showUserModal, setShowUserModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const activeUser = users.find((u) => u.id === activeUserId) ?? users[0];
+
+  // Keep refs fresh for async sync callbacks without re-creating timers
+  const usersRef = useRef(users);
+  const activeUserIdRef = useRef(activeUserId);
+  const transactionsRef = useRef(transactions);
+  const syncCodeRef = useRef(syncCode);
+  const syncingRef = useRef(false);
+
+  usersRef.current = users;
+  activeUserIdRef.current = activeUserId;
+  transactionsRef.current = transactions;
+  syncCodeRef.current = syncCode;
 
   useEffect(() => {
     saveUsers(users);
@@ -96,9 +130,143 @@ export default function App() {
 
   const showToast = (message: string) => setToast(message);
 
+  const performSync = useCallback(async (notifyOnSuccess = false) => {
+    const code = syncCodeRef.current;
+    if (!code || code.length < 4) {
+      setSyncStatus('disabled');
+      setSyncError('');
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncStatus('offline');
+      setSyncError('Thiết bị đang ngoại tuyến. Dữ liệu sẽ tự đồng bộ khi có mạng.');
+      return;
+    }
+
+    if (syncingRef.current) return;
+    syncingRef.current = true;
+    setSyncStatus('syncing');
+
+    try {
+      // Flush current active user's latest transactions before building cloud payload
+      saveUserTransactions(activeUserIdRef.current, transactionsRef.current);
+      const localState = buildCloudWorkspaceState(usersRef.current);
+
+      const response = await fetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, state: localState }),
+      });
+
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        configured?: boolean;
+        state?: CloudWorkspaceState;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.ok || !payload.state) {
+        if (payload.configured === false || response.status === 503) {
+          setSyncStatus('unconfigured');
+          setSyncError(
+            payload.error || 'Chưa kết nối Upstash Redis trong Vercel Storage.'
+          );
+        } else {
+          setSyncStatus('error');
+          setSyncError(payload.error || 'Không thể đồng bộ lúc này.');
+        }
+        return;
+      }
+
+      applyCloudWorkspaceState(payload.state);
+      setUsers(payload.state.users);
+      const mergedActiveTxs =
+        payload.state.transactionsByUser?.[activeUserIdRef.current] ?? [];
+      setTransactions(mergedActiveTxs);
+
+      const nowIso = new Date().toISOString();
+      setLastSyncAt(nowIso);
+      saveLastSyncAt(nowIso);
+      setSyncStatus('synced');
+      setSyncError('');
+
+      if (notifyOnSuccess) {
+        showToast('Đã đồng bộ dữ liệu giữa các thiết bị');
+      }
+    } catch {
+      setSyncStatus(
+        typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error'
+      );
+      setSyncError('Không kết nối được tới máy chủ đồng bộ (/api/sync).');
+    } finally {
+      syncingRef.current = false;
+    }
+  }, []);
+
+  // Immediate sync on mount / syncCode change + 15s polling + focus/online wakeups
+  useEffect(() => {
+    if (!syncCode || syncCode.length < 4) {
+      setSyncStatus('disabled');
+      setSyncError('');
+      return;
+    }
+
+    void performSync(false);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void performSync(false);
+      }
+    }, 15000);
+
+    const handleWakeup = () => {
+      if (document.visibilityState === 'visible') {
+        void performSync(false);
+      }
+    };
+
+    window.addEventListener('focus', handleWakeup);
+    window.addEventListener('online', handleWakeup);
+    document.addEventListener('visibilitychange', handleWakeup);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleWakeup);
+      window.removeEventListener('online', handleWakeup);
+      document.removeEventListener('visibilitychange', handleWakeup);
+    };
+  }, [syncCode, performSync]);
+
+  // Debounced auto-push whenever local data changes
+  useEffect(() => {
+    if (localChangeTick === 0) return;
+    if (!syncCode || syncCode.length < 4) return;
+
+    const timer = window.setTimeout(() => {
+      void performSync(false);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [localChangeTick, syncCode, performSync]);
+
+  const markLocalChanged = () => {
+    setLocalChangeTick((t) => t + 1);
+  };
+
+  const handleSaveSyncCode = (nextCode: string) => {
+    saveSyncCode(nextCode);
+    setSyncCode(nextCode);
+    if (!nextCode) {
+      setSyncStatus('disabled');
+      setSyncError('');
+      showToast('Đã tắt đồng bộ đám mây');
+    } else {
+      showToast(`Đã bật đồng bộ với mã "${nextCode}"`);
+    }
+  };
+
   const handleSwitchUser = (nextUserId: string) => {
     if (nextUserId === activeUserId) return;
-    // Persist current user's data before loading next user
     saveUserTransactions(activeUserId, transactions);
     const nextUser = users.find((u) => u.id === nextUserId);
     setActiveUserId(nextUserId);
@@ -111,7 +279,9 @@ export default function App() {
   };
 
   const handleUpdateUsers = (updatedUsers: UserProfile[]) => {
+    saveUsersUpdatedAt(Date.now());
     setUsers(updatedUsers);
+    markLocalChanged();
     showToast('Đã cập nhật tên tài khoản');
   };
 
@@ -123,6 +293,7 @@ export default function App() {
     date: string;
     note?: string;
   }) => {
+    const now = Date.now();
     const newTx: Transaction = {
       id: createTransactionId(),
       type: payload.type,
@@ -132,10 +303,12 @@ export default function App() {
       date: payload.date,
       time: getCurrentTimeStr(),
       note: payload.note,
-      createdAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
     };
 
     setTransactions((prev) => [newTx, ...prev]);
+    markLocalChanged();
     showToast(
       payload.type === 'expense'
         ? `Đã lưu khoản chi "${payload.title}" (${activeUser.name})`
@@ -144,28 +317,51 @@ export default function App() {
   };
 
   const handleUpdateTransaction = (updated: Transaction) => {
+    const stamped: Transaction = { ...updated, updatedAt: Date.now() };
     setTransactions((prev) =>
-      prev.map((tx) => (tx.id === updated.id ? updated : tx))
+      prev.map((tx) => (tx.id === stamped.id ? stamped : tx))
     );
     setEditingTx(null);
+    markLocalChanged();
     showToast('Đã cập nhật giao dịch');
   };
 
   const handleDeleteTransaction = (id: string) => {
+    const deleted = loadDeletedIds();
+    deleted[id] = Date.now();
+    saveDeletedIds(deleted);
+
     setTransactions((prev) => prev.filter((tx) => tx.id !== id));
     if (editingTx?.id === id) setEditingTx(null);
+    markLocalChanged();
     showToast('Đã xóa giao dịch');
   };
 
   const handleImportTransactions = (imported: Transaction[], mode: ImportMode) => {
+    const now = Date.now();
+    const stampedImported = imported.map((tx) => ({
+      ...tx,
+      updatedAt: Math.max(tx.updatedAt ?? tx.createdAt, now),
+    }));
+
     if (mode === 'replace') {
-      setTransactions(imported);
-      showToast(`Đã khôi phục ${imported.length} giao dịch cho ${activeUser.name}`);
+      const deleted = loadDeletedIds();
+      const incomingIds = new Set(stampedImported.map((tx) => tx.id));
+      for (const oldTx of transactions) {
+        if (!incomingIds.has(oldTx.id)) {
+          deleted[oldTx.id] = now;
+        }
+      }
+      saveDeletedIds(deleted);
+      setTransactions(stampedImported);
+      markLocalChanged();
+      showToast(`Đã khôi phục ${stampedImported.length} giao dịch cho ${activeUser.name}`);
       return;
     }
 
-    const result = mergeTransactions(transactions, imported);
+    const result = mergeTransactions(transactions, stampedImported);
     setTransactions(result.merged);
+    markLocalChanged();
     showToast(
       result.skippedCount > 0
         ? `Đã thêm ${result.addedCount} giao dịch mới cho ${activeUser.name} (bỏ qua ${result.skippedCount} trùng)`
@@ -179,11 +375,27 @@ export default function App() {
   };
 
   const handleClearAll = () => {
+    const now = Date.now();
+    const deleted = loadDeletedIds();
+    for (const tx of transactions) {
+      deleted[tx.id] = now;
+    }
+    saveDeletedIds(deleted);
     setTransactions([]);
+    markLocalChanged();
     showToast(`Đã xóa dữ liệu của ${activeUser.name}`);
   };
 
   const header = TAB_TITLES[activeTab];
+
+  const syncChipMeta = (() => {
+    if (syncStatus === 'synced') return { label: 'Đã đồng bộ', color: 'var(--ios-green)' };
+    if (syncStatus === 'syncing') return { label: 'Đang đồng bộ', color: 'var(--ios-blue)' };
+    if (syncStatus === 'offline') return { label: 'Ngoại tuyến', color: 'var(--ios-orange)' };
+    if (syncStatus === 'unconfigured') return { label: 'Cài Redis', color: 'var(--ios-orange)' };
+    if (syncStatus === 'error') return { label: 'Lỗi sync', color: 'var(--ios-red)' };
+    return { label: 'Đồng bộ', color: 'var(--text-secondary)' };
+  })();
 
   return (
     <div className="app-shell">
@@ -196,17 +408,29 @@ export default function App() {
             </h1>
             <div className="ios-navbar-subtitle">{header.subtitle}</div>
           </div>
-          {activeTab !== 'backup' && (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setActiveTab('backup')}
-              aria-label="Mở sao lưu và khôi phục JSON"
-              title="Sao lưu & Khôi phục JSON"
-            >
-              <ShieldCheck size={18} color="var(--ios-blue)" />
-            </button>
-          )}
+
+          <button
+            type="button"
+            className="user-edit-chip"
+            onClick={() => {
+              if (activeTab === 'backup' && syncCode) {
+                void performSync(true);
+              } else {
+                setActiveTab('backup');
+              }
+            }}
+            style={{ color: syncChipMeta.color }}
+            aria-label="Trạng thái đồng bộ và sao lưu"
+          >
+            {syncStatus === 'syncing' ? (
+              <RefreshCw size={14} />
+            ) : syncCode ? (
+              <Cloud size={14} />
+            ) : (
+              <CloudOff size={14} />
+            )}
+            <span>{syncChipMeta.label}</span>
+          </button>
         </div>
 
         {/* 1-Tap Switcher between An & Bee + Rename */}
@@ -282,6 +506,12 @@ export default function App() {
             activeUserName={activeUser.name}
             transactions={transactions}
             lastBackupAt={lastBackupAt}
+            syncCode={syncCode}
+            syncStatus={syncStatus}
+            syncError={syncError}
+            lastSyncAt={lastSyncAt}
+            onSaveSyncCode={handleSaveSyncCode}
+            onSyncNow={() => void performSync(true)}
             onBackupCreated={handleBackupCreated}
             onImport={handleImportTransactions}
             onClearAll={handleClearAll}
@@ -334,7 +564,7 @@ export default function App() {
           onClick={() => setActiveTab('backup')}
         >
           <ShieldCheck size={21} />
-          <span>Sao lưu</span>
+          <span>Đồng bộ</span>
         </button>
       </nav>
 

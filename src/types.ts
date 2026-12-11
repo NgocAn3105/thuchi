@@ -6,6 +6,14 @@ export type ComparePeriod = 'day' | 'week' | 'month';
 
 export type ImportMode = 'merge' | 'replace';
 
+export type SyncStatus =
+  | 'disabled'
+  | 'syncing'
+  | 'synced'
+  | 'offline'
+  | 'unconfigured'
+  | 'error';
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -23,6 +31,16 @@ export interface Transaction {
   time: string; // HH:mm
   note?: string;
   createdAt: number;
+  updatedAt?: number;
+}
+
+export interface CloudWorkspaceState {
+  version: 1;
+  updatedAt: number;
+  users: UserProfile[];
+  userUpdatedAt: number;
+  transactionsByUser: Record<string, Transaction[]>;
+  deletedIds: Record<string, number>;
 }
 
 export interface CategoryMeta {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Transaction } from '../types';
+import type { CloudWorkspaceState, Transaction } from '../types';
 import {
   getCategoryBreakdown,
   getDailySeries,
@@ -24,6 +24,8 @@ import {
 } from './format';
 import {
   DEFAULT_USERS,
+  applyCloudWorkspaceState,
+  buildCloudWorkspaceState,
   exportBackupJson,
   loadActiveUserId,
   loadTransactions,
@@ -38,6 +40,7 @@ import {
   saveUserTransactions,
   saveUsers,
 } from './storage';
+import { mergeCloudStates, normalizeSyncCode } from './sync';
 
 const SAMPLE_TXS: Transaction[] = [
   {
@@ -274,5 +277,70 @@ describe('storage and backup serialization', () => {
     const loadedUsers = loadUsers(fakeStorage);
     expect(loadedUsers[1].name).toBe('Bé Ong');
     expect(loadActiveUserId(loadedUsers, fakeStorage)).toBe('bee');
+  });
+});
+
+describe('multi-device cloud sync', () => {
+  it('normalizes sync codes safely', () => {
+    expect(normalizeSyncCode('  An Bee 2026! ')).toBe('an-bee-2026');
+  });
+
+  it('merges concurrent adds, newer edits, deletions, and renamed users across devices', () => {
+    const cloudState: CloudWorkspaceState = {
+      version: 1,
+      updatedAt: 2000,
+      users: DEFAULT_USERS,
+      userUpdatedAt: 1000,
+      transactionsByUser: {
+        an: [
+          { ...SAMPLE_TXS[0], amount: 55000, updatedAt: 1000 },
+          { ...SAMPLE_TXS[1], updatedAt: 1000 },
+        ],
+        bee: [{ ...SAMPLE_TXS[4], updatedAt: 1500 }],
+      },
+      deletedIds: {},
+    };
+
+    // Device B renames Bee -> Bé Ong, edits tx '1' to 60000, deletes tx '2', and adds tx '3'
+    const deviceBState: CloudWorkspaceState = {
+      version: 1,
+      updatedAt: 3000,
+      users: [
+        DEFAULT_USERS[0],
+        { ...DEFAULT_USERS[1], name: 'Bé Ong' },
+      ],
+      userUpdatedAt: 2500,
+      transactionsByUser: {
+        an: [
+          { ...SAMPLE_TXS[0], amount: 60000, updatedAt: 2800 },
+          { ...SAMPLE_TXS[2], updatedAt: 2900 },
+        ],
+        bee: [],
+      },
+      deletedIds: { '2': 2600 },
+    };
+
+    const merged = mergeCloudStates(cloudState, deviceBState);
+
+    expect(merged.users[1].name).toBe('Bé Ong');
+    // tx '1' updated to 60000, tx '2' deleted by tombstone, tx '3' added
+    expect(merged.transactionsByUser.an.map((t) => t.id)).toEqual(['3', '1']);
+    expect(merged.transactionsByUser.an.find((t) => t.id === '1')?.amount).toBe(60000);
+    // Bee's tx '5' from cloud is preserved even when Device B hadn't pulled it yet
+    expect(merged.transactionsByUser.bee.map((t) => t.id)).toEqual(['5']);
+
+    // Verify storage round-trip
+    const mem = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+    applyCloudWorkspaceState(merged, fakeStorage);
+    const rebuilt = buildCloudWorkspaceState(loadUsers(fakeStorage), fakeStorage);
+    expect(rebuilt.users[1].name).toBe('Bé Ong');
+    expect(rebuilt.transactionsByUser.an).toHaveLength(2);
+    expect(rebuilt.transactionsByUser.bee).toHaveLength(1);
   });
 });

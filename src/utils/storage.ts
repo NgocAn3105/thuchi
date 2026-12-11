@@ -1,9 +1,13 @@
-import type { Transaction, UserProfile } from '../types';
+import type { CloudWorkspaceState, Transaction, UserProfile } from '../types';
 
 export const STORAGE_KEY = 'so_thu_chi_transactions_v1';
 export const LAST_BACKUP_KEY = 'so_thu_chi_last_backup_v1';
 export const USERS_STORAGE_KEY = 'so_thu_chi_users_v1';
+export const USERS_UPDATED_AT_KEY = 'so_thu_chi_users_updated_at_v1';
 export const ACTIVE_USER_STORAGE_KEY = 'so_thu_chi_active_user_v1';
+export const DELETED_IDS_STORAGE_KEY = 'so_thu_chi_deleted_ids_v1';
+export const SYNC_CODE_STORAGE_KEY = 'so_thu_chi_sync_code_v1';
+export const LAST_SYNC_STORAGE_KEY = 'so_thu_chi_last_sync_v1';
 
 export const DEFAULT_USERS: UserProfile[] = [
   { id: 'an', name: 'An', avatar: '🧑🏻', color: '#007AFF' },
@@ -314,4 +318,127 @@ export function mergeTransactions(
     addedCount: newItems.length,
     skippedCount,
   };
+}
+
+export function loadUsersUpdatedAt(storage: StorageLike | null = getBrowserStorage()): number {
+  if (!storage) return 0;
+  try {
+    const raw = storage.getItem(USERS_UPDATED_AT_KEY);
+    const num = raw ? Number(raw) : 0;
+    return Number.isFinite(num) ? num : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveUsersUpdatedAt(
+  timestamp: number,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(USERS_UPDATED_AT_KEY, String(timestamp));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadDeletedIds(
+  storage: StorageLike | null = getBrowserStorage()
+): Record<string, number> {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(DELETED_IDS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveDeletedIds(
+  deletedIds: Record<string, number>,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(DELETED_IDS_STORAGE_KEY, JSON.stringify(deletedIds));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadSyncCode(storage: StorageLike | null = getBrowserStorage()): string {
+  if (!storage) return '';
+  try {
+    return storage.getItem(SYNC_CODE_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveSyncCode(
+  code: string,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(SYNC_CODE_STORAGE_KEY, code);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadLastSyncAt(storage: StorageLike | null = getBrowserStorage()): string | null {
+  if (!storage) return null;
+  try {
+    return storage.getItem(LAST_SYNC_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastSyncAt(
+  isoString: string,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(LAST_SYNC_STORAGE_KEY, isoString);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function buildCloudWorkspaceState(
+  users: UserProfile[],
+  storage: StorageLike | null = getBrowserStorage()
+): CloudWorkspaceState {
+  const transactionsByUser: Record<string, Transaction[]> = {};
+  for (const user of users) {
+    transactionsByUser[user.id] = loadUserTransactions(user.id, storage);
+  }
+
+  return {
+    version: 1,
+    updatedAt: Date.now(),
+    users,
+    userUpdatedAt: loadUsersUpdatedAt(storage),
+    transactionsByUser,
+    deletedIds: loadDeletedIds(storage),
+  };
+}
+
+export function applyCloudWorkspaceState(
+  state: CloudWorkspaceState,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  saveUsers(state.users, storage);
+  saveUsersUpdatedAt(state.userUpdatedAt, storage);
+  saveDeletedIds(state.deletedIds ?? {}, storage);
+  for (const [userId, txs] of Object.entries(state.transactionsByUser ?? {})) {
+    saveUserTransactions(userId, txs, storage);
+  }
 }

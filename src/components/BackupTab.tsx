@@ -2,14 +2,17 @@ import { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCopy,
+  Cloud,
+  CloudOff,
   Download,
   FileJson,
+  RefreshCw,
   ShieldAlert,
   Smartphone,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { ImportMode, Transaction } from '../types';
+import type { ImportMode, SyncStatus, Transaction } from '../types';
 import { summarizeTransactions } from '../utils/analytics';
 import { formatCurrency } from '../utils/format';
 import {
@@ -17,11 +20,18 @@ import {
   mergeTransactions,
   parseImportJson,
 } from '../utils/storage';
+import { normalizeSyncCode } from '../utils/sync';
 
 interface BackupTabProps {
   activeUserName: string;
   transactions: Transaction[];
   lastBackupAt: string | null;
+  syncCode: string;
+  syncStatus: SyncStatus;
+  syncError: string;
+  lastSyncAt: string | null;
+  onSaveSyncCode: (nextCode: string) => void;
+  onSyncNow: () => void;
   onBackupCreated: (isoTimestamp: string) => void;
   onImport: (imported: Transaction[], mode: ImportMode) => void;
   onClearAll: () => void;
@@ -63,12 +73,19 @@ export function BackupTab({
   activeUserName,
   transactions,
   lastBackupAt,
+  syncCode,
+  syncStatus,
+  syncError,
+  lastSyncAt,
+  onSaveSyncCode,
+  onSyncNow,
   onBackupCreated,
   onImport,
   onClearAll,
   onNotify,
 }: BackupTabProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [draftSyncCode, setDraftSyncCode] = useState(syncCode);
   const [importMode, setImportMode] = useState<ImportMode>('merge');
   const [jsonText, setJsonText] = useState('');
   const [fileError, setFileError] = useState('');
@@ -194,8 +211,204 @@ export function BackupTab({
     setFileError('');
   };
 
+  const normalizedDraft = normalizeSyncCode(draftSyncCode);
+
+  const handleEnableSync = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (normalizedDraft.length < 4) {
+      onNotify('Mã đồng bộ cần ít nhất 4 ký tự (chữ hoặc số)');
+      return;
+    }
+    setDraftSyncCode(normalizedDraft);
+    onSaveSyncCode(normalizedDraft);
+  };
+
+  const handleGenerateSyncCode = () => {
+    const randomPart = Math.random().toString(36).slice(2, 6);
+    const suggested = `an-bee-${randomPart}`;
+    setDraftSyncCode(suggested);
+  };
+
+  const syncStatusLabel: Record<SyncStatus, { text: string; color: string }> = {
+    disabled: { text: 'Chưa bật đồng bộ', color: 'var(--text-tertiary)' },
+    syncing: { text: 'Đang đồng bộ...', color: 'var(--ios-blue)' },
+    synced: { text: 'Đã đồng bộ tự động', color: 'var(--ios-green)' },
+    offline: { text: 'Đang ngoại tuyến (chờ có mạng)', color: 'var(--ios-orange)' },
+    unconfigured: { text: 'Chưa kết nối Upstash Redis trên Vercel', color: 'var(--ios-orange)' },
+    error: { text: 'Lỗi đồng bộ', color: 'var(--ios-red)' },
+  };
+  const currentSyncBadge = syncStatusLabel[syncStatus];
+
   return (
     <>
+      {/* Cloud Auto-Sync Card */}
+      <div className="ios-card">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: 8,
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {syncCode ? (
+              <Cloud size={18} color={currentSyncBadge.color} />
+            ) : (
+              <CloudOff size={18} color="var(--text-tertiary)" />
+            )}
+            <h2 className="section-title" style={{ margin: 0 }}>
+              Đồng bộ giữa các thiết bị
+            </h2>
+          </div>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              color: currentSyncBadge.color,
+              textAlign: 'right',
+            }}
+          >
+            {currentSyncBadge.text}
+          </span>
+        </div>
+
+        <p
+          style={{
+            margin: '0 0 10px',
+            fontSize: 13,
+            color: 'var(--text-secondary)',
+            lineHeight: 1.45,
+          }}
+        >
+          Nhập cùng một <strong>Mã đồng bộ</strong> trên điện thoại của An, Bee và máy tính. Mọi khoản thu chi & tên tài khoản sẽ tự động đồng bộ qua lại theo thời gian thực.
+        </p>
+
+        <form onSubmit={handleEnableSync}>
+          <div className="field-group" style={{ marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label className="field-label" htmlFor="sync-code-input">
+                Mã đồng bộ dùng chung
+              </label>
+              <button
+                type="button"
+                onClick={handleGenerateSyncCode}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--ios-blue)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: 0,
+                  cursor: 'pointer',
+                }}
+              >
+                Tạo mã ngẫu nhiên
+              </button>
+            </div>
+            <input
+              id="sync-code-input"
+              type="text"
+              className="ios-input"
+              placeholder="VD: an-bee-2026 (tối thiểu 4 ký tự)"
+              value={draftSyncCode}
+              onChange={(e) => setDraftSyncCode(e.target.value)}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+            <button
+              type="submit"
+              className="primary-btn blue"
+              disabled={normalizedDraft.length < 4}
+              style={{ flex: 1, padding: '11px 12px', fontSize: 14 }}
+            >
+              <Cloud size={16} />
+              <span>{syncCode ? 'Cập nhật mã & Đồng bộ' : 'Bật đồng bộ tự động'}</span>
+            </button>
+
+            {syncCode && (
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={onSyncNow}
+                disabled={syncStatus === 'syncing'}
+                style={{
+                  width: 'auto',
+                  padding: '11px 12px',
+                  fontSize: 14,
+                  background: 'var(--bg-secondary)',
+                  color: 'var(--text-primary)',
+                }}
+                aria-label="Đồng bộ ngay"
+              >
+                <RefreshCw size={16} />
+              </button>
+            )}
+          </div>
+        </form>
+
+        {syncCode && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: 12,
+              color: 'var(--text-secondary)',
+              marginTop: 4,
+            }}
+          >
+            <span>
+              Mã đang dùng: <strong>{syncCode}</strong>
+              {lastSyncAt ? ` · Lúc ${formatBackupTimeVi(lastSyncAt)}` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setDraftSyncCode('');
+                onSaveSyncCode('');
+              }}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--ios-red)',
+                fontSize: 12,
+                fontWeight: 600,
+                padding: 0,
+                cursor: 'pointer',
+              }}
+            >
+              Tắt đồng bộ
+            </button>
+          </div>
+        )}
+
+        {syncError && (
+          <div
+            style={{
+              marginTop: 10,
+              padding: 10,
+              borderRadius: 12,
+              background: 'rgba(255, 149, 0, 0.12)',
+              fontSize: 12.5,
+              lineHeight: 1.5,
+              color: 'var(--text-primary)',
+            }}
+          >
+            <strong style={{ color: 'var(--ios-orange)' }}>{syncError}</strong>
+            {syncStatus === 'unconfigured' && (
+              <ol style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                <li>Mở trang dự án trên <strong>Vercel Dashboard</strong> → tab <strong>Storage</strong>.</li>
+                <li>Chọn <strong>Create Database</strong> → <strong>Upstash</strong> (Redis) → kết nối vào project.</li>
+                <li>Vào tab <strong>Deployments</strong> → <strong>Redeploy</strong> là xong!</li>
+              </ol>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Status & Export Backup */}
       <div className="ios-card">
         <div
