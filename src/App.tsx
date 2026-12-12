@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownCircle,
@@ -10,6 +11,8 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
+import { AppPhotoModal } from './components/AppPhotoModal';
+import { AvatarBadge } from './components/AvatarBadge';
 import { BackupTab } from './components/BackupTab';
 import { CompareTab } from './components/CompareTab';
 import { DailyLedgerTab } from './components/DailyLedgerTab';
@@ -27,10 +30,12 @@ import type {
 } from './types';
 import { getCurrentTimeStr, getTodayDateStr } from './utils/date';
 import {
+  DEFAULT_APP_PHOTO,
   applyCloudWorkspaceState,
   buildCloudWorkspaceState,
   createTransactionId,
   loadActiveUserId,
+  loadAppPhoto,
   loadDeletedIds,
   loadLastSyncAt,
   loadSyncCode,
@@ -39,6 +44,8 @@ import {
   loadUsers,
   mergeTransactions,
   saveActiveUserId,
+  saveAppPhoto,
+  saveAppPhotoUpdatedAt,
   saveDeletedIds,
   saveLastSyncAt,
   saveSyncCode,
@@ -73,6 +80,7 @@ const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
 
 export default function App() {
   const [users, setUsers] = useState<UserProfile[]>(() => loadUsers());
+  const [appPhoto, setAppPhoto] = useState<string>(() => loadAppPhoto());
   const [activeUserId, setActiveUserId] = useState<string>(() =>
     loadActiveUserId(loadUsers())
   );
@@ -114,6 +122,14 @@ export default function App() {
   useEffect(() => {
     saveUsers(users);
   }, [users]);
+
+  useEffect(() => {
+    saveAppPhoto(appPhoto);
+    const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (iconLink) {
+      iconLink.href = appPhoto === DEFAULT_APP_PHOTO ? '/icon-192.png' : appPhoto;
+    }
+  }, [appPhoto]);
 
   useEffect(() => {
     saveActiveUserId(activeUserId);
@@ -191,6 +207,9 @@ export default function App() {
 
       applyCloudWorkspaceState(payload.state);
       setUsers(payload.state.users);
+      if (payload.state.appPhoto) {
+        setAppPhoto(payload.state.appPhoto);
+      }
       const mergedActiveTxs =
         payload.state.transactionsByUser?.[activeUserIdRef.current] ?? [];
       setTransactions(mergedActiveTxs);
@@ -292,7 +311,21 @@ export default function App() {
     saveUsersUpdatedAt(Date.now());
     setUsers(updatedUsers);
     markLocalChanged();
-    showToast('Đã cập nhật tên tài khoản');
+    showToast('Đã cập nhật tài khoản');
+  };
+
+  const handleChangeAppPhoto = (nextPhotoUrl: string) => {
+    saveAppPhotoUpdatedAt(Date.now());
+    setAppPhoto(nextPhotoUrl);
+    markLocalChanged();
+    showToast('Đã cập nhật ảnh chính & ảnh nền app');
+  };
+
+  const handleResetAppPhoto = () => {
+    saveAppPhotoUpdatedAt(Date.now());
+    setAppPhoto(DEFAULT_APP_PHOTO);
+    markLocalChanged();
+    showToast('Đã khôi phục ảnh mặc định');
   };
 
   const handleAddTransaction = (payload: {
@@ -408,7 +441,10 @@ export default function App() {
   })();
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      style={{ '--app-wallpaper': `url("${appPhoto}")` } as CSSProperties}
+    >
       {/* Top iOS Navigation Bar + User Switcher */}
       <header className="ios-navbar">
         <div className="ios-navbar-top">
@@ -417,9 +453,9 @@ export default function App() {
               type="button"
               className="app-brand-thumb-btn"
               onClick={() => setShowPhotoModal(true)}
-              aria-label="Xem ảnh chính của ứng dụng"
+              aria-label="Xem hoặc đổi ảnh chính của ứng dụng"
             >
-              <img src="/anhnen.png" alt="Ảnh chính" className="app-brand-thumb" />
+              <img src={appPhoto} alt="Ảnh chính" className="app-brand-thumb" />
             </button>
             <div style={{ minWidth: 0 }}>
               <h1 className="ios-navbar-title">
@@ -467,7 +503,7 @@ export default function App() {
                   className={`user-pill-btn ${isActive ? 'active' : ''}`}
                   onClick={() => handleSwitchUser(user.id)}
                 >
-                  <span>{user.avatar}</span>
+                  <AvatarBadge avatar={user.avatar} name={user.name} size={20} radius={999} />
                   <span className="user-pill-name">{user.name}</span>
                 </button>
               );
@@ -524,12 +560,14 @@ export default function App() {
         {activeTab === 'backup' && (
           <BackupTab
             activeUserName={activeUser.name}
+            appPhoto={appPhoto}
             transactions={transactions}
             lastBackupAt={lastBackupAt}
             syncCode={syncCode}
             syncStatus={syncStatus}
             syncError={syncError}
             lastSyncAt={lastSyncAt}
+            onOpenAppPhotoModal={() => setShowPhotoModal(true)}
             onSaveSyncCode={handleSaveSyncCode}
             onSyncNow={() => void performSync(true)}
             onBackupCreated={handleBackupCreated}
@@ -609,34 +647,12 @@ export default function App() {
       )}
 
       {showPhotoModal && (
-        <div className="modal-backdrop" onClick={() => setShowPhotoModal(false)}>
-          <div
-            className="modal-sheet"
-            style={{ textAlign: 'center', paddingBottom: 'calc(24px + var(--safe-bottom))' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sheet-handle" />
-            <img
-              src="/anhnen.png"
-              alt="Ảnh chính Sổ Thu Chi"
-              style={{
-                width: '100%',
-                maxHeight: '65dvh',
-                objectFit: 'contain',
-                borderRadius: 20,
-                display: 'block',
-                margin: '0 auto 14px',
-              }}
-            />
-            <button
-              type="button"
-              className="primary-btn blue"
-              onClick={() => setShowPhotoModal(false)}
-            >
-              Đóng
-            </button>
-          </div>
-        </div>
+        <AppPhotoModal
+          appPhoto={appPhoto}
+          onChangePhoto={handleChangeAppPhoto}
+          onResetPhoto={handleResetAppPhoto}
+          onClose={() => setShowPhotoModal(false)}
+        />
       )}
 
       {toast && <div className="toast-banner">{toast}</div>}

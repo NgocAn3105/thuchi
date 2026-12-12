@@ -6,6 +6,7 @@ import {
   CloudOff,
   Download,
   FileJson,
+  Image as ImageIcon,
   RefreshCw,
   ShieldAlert,
   Smartphone,
@@ -24,12 +25,14 @@ import { normalizeSyncCode } from '../utils/sync';
 
 interface BackupTabProps {
   activeUserName: string;
+  appPhoto: string;
   transactions: Transaction[];
   lastBackupAt: string | null;
   syncCode: string;
   syncStatus: SyncStatus;
   syncError: string;
   lastSyncAt: string | null;
+  onOpenAppPhotoModal: () => void;
   onSaveSyncCode: (nextCode: string) => void;
   onSyncNow: () => void;
   onBackupCreated: (isoTimestamp: string) => void;
@@ -71,12 +74,14 @@ function formatBackupTimeVi(iso: string): string {
 
 export function BackupTab({
   activeUserName,
+  appPhoto,
   transactions,
   lastBackupAt,
   syncCode,
   syncStatus,
   syncError,
   lastSyncAt,
+  onOpenAppPhotoModal,
   onSaveSyncCode,
   onSyncNow,
   onBackupCreated,
@@ -706,6 +711,47 @@ export function BackupTab({
               ? 'Xác nhận thêm dữ liệu từ JSON'
               : 'Xác nhận khôi phục toàn bộ'}
           </span>
+        </button>
+      </div>
+
+      {/* App Photo & Wallpaper Card */}
+      <div className="ios-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <img
+            src={appPhoto}
+            alt="Ảnh app hiện tại"
+            style={{
+              width: 54,
+              height: 54,
+              borderRadius: 14,
+              objectFit: 'cover',
+              flexShrink: 0,
+              border: '1px solid var(--separator)',
+            }}
+          />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 className="section-title" style={{ margin: '0 0 3px' }}>
+              Ảnh chính & Ảnh nền app
+            </h2>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              Đổi ảnh hiển thị ở đầu app & hình nền (tự động đồng bộ giữa các máy).
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="primary-btn"
+          onClick={onOpenAppPhotoModal}
+          style={{
+            marginTop: 12,
+            background: 'rgba(0, 122, 255, 0.12)',
+            color: 'var(--ios-blue)',
+            padding: '11px 12px',
+            fontSize: 14,
+          }}
+        >
+          <ImageIcon size={16} />
+          <span>Thay đổi ảnh app</span>
         </button>
       </div>
 

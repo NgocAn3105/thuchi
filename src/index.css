@@ -74,7 +74,7 @@ select {
       var(--bg-wallpaper-overlay),
       var(--bg-wallpaper-overlay)
     ),
-    url('/anhnen.png');
+    var(--app-wallpaper, url('/anhnen.png'));
   background-size: cover;
   background-position: center;
   background-attachment: fixed;

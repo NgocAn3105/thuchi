@@ -1,9 +1,11 @@
-import { useState } from 'react';
-import { Check, Pencil, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Camera, Check, Pencil, X } from 'lucide-react';
 import type { UserProfile } from '../types';
 import { summarizeTransactions } from '../utils/analytics';
 import { formatCurrency } from '../utils/format';
+import { compressImageFile, isImageValue } from '../utils/image';
 import { loadUserTransactions } from '../utils/storage';
+import { AvatarBadge } from './AvatarBadge';
 
 interface UserProfileModalProps {
   users: UserProfile[];
@@ -24,6 +26,9 @@ export function UserProfileModal({
 }: UserProfileModalProps) {
   const [draftUsers, setDraftUsers] = useState<UserProfile[]>(users);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [photoTargetId, setPhotoTargetId] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleNameChange = (id: string, nextName: string) => {
     setDraftUsers((prev) =>
@@ -35,6 +40,30 @@ export function UserProfileModal({
     const updated = draftUsers.map((u) => (u.id === id ? { ...u, avatar } : u));
     setDraftUsers(updated);
     onUpdateUsers(updated);
+  };
+
+  const handlePickPhoto = (userId: string) => {
+    setUploadError('');
+    setPhotoTargetId(userId);
+    fileInputRef.current?.click();
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetId = photoTargetId;
+    e.target.value = '';
+    if (!file || !targetId) return;
+
+    try {
+      const dataUrl = await compressImageFile(file, {
+        maxSize: 220,
+        quality: 0.85,
+        squareCrop: true,
+      });
+      handleAvatarChange(targetId, dataUrl);
+    } catch {
+      setUploadError('Không thể tải ảnh đại diện này. Vui lòng chọn ảnh khác.');
+    }
   };
 
   const commitUserEdits = () => {
@@ -52,7 +81,7 @@ export function UserProfileModal({
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-handle" />
         <div className="sheet-header">
-          <h3 className="sheet-title">Chuyển tài khoản & Đổi tên</h3>
+          <h3 className="sheet-title">Tài khoản · Đổi tên & Ảnh đại diện</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Đóng">
             <X size={18} />
           </button>
@@ -66,8 +95,22 @@ export function UserProfileModal({
             lineHeight: 1.45,
           }}
         >
-          Mỗi tài khoản có sổ thu chi, thống kê và lịch sử hoàn toàn riêng biệt. Chạm để chuyển tài khoản hoặc bấm biểu tượng bút để đổi tên.
+          Chạm vào tài khoản để chuyển sổ thu chi, hoặc bấm biểu tượng bút để đổi tên và chọn ảnh đại diện mới.
         </p>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          style={{ display: 'none' }}
+          onChange={handleFileChange}
+        />
+
+        {uploadError && (
+          <p style={{ color: 'var(--ios-red)', fontSize: 13, margin: '0 0 10px' }}>
+            {uploadError}
+          </p>
+        )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {draftUsers.map((user) => {
@@ -95,21 +138,46 @@ export function UserProfileModal({
                     gap: 12,
                   }}
                 >
-                  <div
+                  <button
+                    type="button"
+                    onClick={() => handlePickPhoto(user.id)}
+                    aria-label={`Đổi ảnh đại diện của ${user.name}`}
+                    title="Chạm để chọn ảnh đại diện"
                     style={{
-                      width: 44,
-                      height: 44,
-                      borderRadius: 14,
-                      background: `${user.color}22`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 22,
+                      position: 'relative',
+                      padding: 0,
+                      border: 'none',
+                      background: 'transparent',
+                      cursor: 'pointer',
                       flexShrink: 0,
                     }}
                   >
-                    {user.avatar}
-                  </div>
+                    <AvatarBadge
+                      avatar={user.avatar}
+                      name={user.name}
+                      size={46}
+                      radius={14}
+                      background={`${user.color}22`}
+                    />
+                    <span
+                      style={{
+                        position: 'absolute',
+                        right: -4,
+                        bottom: -4,
+                        width: 20,
+                        height: 20,
+                        borderRadius: 999,
+                        background: 'var(--ios-blue)',
+                        color: '#fff',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: '2px solid var(--bg-card)',
+                      }}
+                    >
+                      <Camera size={10} />
+                    </span>
+                  </button>
 
                   <div
                     style={{ flex: 1, minWidth: 0, cursor: isEditing ? 'default' : 'pointer' }}
@@ -187,7 +255,7 @@ export function UserProfileModal({
                       className="icon-btn"
                       onClick={() => setEditingId(user.id)}
                       aria-label={`Đổi tên ${user.name}`}
-                      title="Đổi tên người dùng"
+                      title="Đổi tên và ảnh đại diện"
                     >
                       <Pencil size={15} />
                     </button>
@@ -198,20 +266,42 @@ export function UserProfileModal({
                   <div style={{ marginTop: 10 }}>
                     <div
                       style={{
-                        fontSize: 12,
-                        color: 'var(--text-secondary)',
-                        marginBottom: 6,
-                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        marginBottom: 8,
+                        gap: 8,
                       }}
                     >
-                      Chọn biểu tượng:
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--text-secondary)',
+                          fontWeight: 600,
+                        }}
+                      >
+                        Chọn ảnh hoặc biểu tượng:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handlePickPhoto(user.id)}
+                        className="chip active-blue"
+                        style={{ fontSize: 12, padding: '5px 10px' }}
+                      >
+                        <Camera size={13} />
+                        <span>Chọn ảnh từ máy</span>
+                      </button>
                     </div>
                     <div className="chips-scroll">
                       {AVATAR_OPTIONS.map((emoji) => (
                         <button
                           key={emoji}
                           type="button"
-                          className={`chip ${user.avatar === emoji ? 'active-blue' : ''}`}
+                          className={`chip ${
+                            !isImageValue(user.avatar) && user.avatar === emoji
+                              ? 'active-blue'
+                              : ''
+                          }`}
                           style={{ fontSize: 16, padding: '5px 10px' }}
                           onClick={() => handleAvatarChange(user.id, emoji)}
                         >

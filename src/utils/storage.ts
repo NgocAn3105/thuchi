@@ -8,6 +8,9 @@ export const ACTIVE_USER_STORAGE_KEY = 'so_thu_chi_active_user_v1';
 export const DELETED_IDS_STORAGE_KEY = 'so_thu_chi_deleted_ids_v1';
 export const SYNC_CODE_STORAGE_KEY = 'so_thu_chi_sync_code_v1';
 export const LAST_SYNC_STORAGE_KEY = 'so_thu_chi_last_sync_v1';
+export const APP_PHOTO_STORAGE_KEY = 'so_thu_chi_app_photo_v1';
+export const APP_PHOTO_UPDATED_AT_KEY = 'so_thu_chi_app_photo_updated_at_v1';
+export const DEFAULT_APP_PHOTO = '/anhnen.png';
 
 export const DEFAULT_USERS: UserProfile[] = [
   { id: 'an', name: 'An', avatar: '🧑🏻', color: '#007AFF' },
@@ -412,6 +415,53 @@ export function saveLastSyncAt(
   }
 }
 
+export function loadAppPhoto(storage: StorageLike | null = getBrowserStorage()): string {
+  if (!storage) return DEFAULT_APP_PHOTO;
+  try {
+    const val = storage.getItem(APP_PHOTO_STORAGE_KEY);
+    return val && val.trim() ? val : DEFAULT_APP_PHOTO;
+  } catch {
+    return DEFAULT_APP_PHOTO;
+  }
+}
+
+export function saveAppPhoto(
+  photoUrl: string,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(APP_PHOTO_STORAGE_KEY, photoUrl);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadAppPhotoUpdatedAt(
+  storage: StorageLike | null = getBrowserStorage()
+): number {
+  if (!storage) return 0;
+  try {
+    const raw = storage.getItem(APP_PHOTO_UPDATED_AT_KEY);
+    const num = raw ? Number(raw) : 0;
+    return Number.isFinite(num) ? num : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveAppPhotoUpdatedAt(
+  timestamp: number,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(APP_PHOTO_UPDATED_AT_KEY, String(timestamp));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function buildCloudWorkspaceState(
   users: UserProfile[],
   storage: StorageLike | null = getBrowserStorage()
@@ -426,6 +476,8 @@ export function buildCloudWorkspaceState(
     updatedAt: Date.now(),
     users,
     userUpdatedAt: loadUsersUpdatedAt(storage),
+    appPhoto: loadAppPhoto(storage),
+    appPhotoUpdatedAt: loadAppPhotoUpdatedAt(storage),
     transactionsByUser,
     deletedIds: loadDeletedIds(storage),
   };
@@ -437,6 +489,12 @@ export function applyCloudWorkspaceState(
 ): void {
   saveUsers(state.users, storage);
   saveUsersUpdatedAt(state.userUpdatedAt, storage);
+  if (state.appPhoto) {
+    saveAppPhoto(state.appPhoto, storage);
+  }
+  if (typeof state.appPhotoUpdatedAt === 'number') {
+    saveAppPhotoUpdatedAt(state.appPhotoUpdatedAt, storage);
+  }
   saveDeletedIds(state.deletedIds ?? {}, storage);
   for (const [userId, txs] of Object.entries(state.transactionsByUser ?? {})) {
     saveUserTransactions(userId, txs, storage);

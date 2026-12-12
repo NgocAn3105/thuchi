@@ -31,6 +31,8 @@ interface CloudWorkspaceState {
   updatedAt: number;
   users: UserProfile[];
   userUpdatedAt: number;
+  appPhoto?: string;
+  appPhotoUpdatedAt?: number;
   transactionsByUser: Record<string, Transaction[]>;
   deletedIds: Record<string, number>;
 }
@@ -69,6 +71,8 @@ function mergeCloudStates(
       updatedAt: Math.max(incoming.updatedAt || 0, Date.now()),
       users: Array.isArray(incoming.users) ? incoming.users : [],
       userUpdatedAt: incoming.userUpdatedAt || 0,
+      appPhoto: incoming.appPhoto,
+      appPhotoUpdatedAt: incoming.appPhotoUpdatedAt || 0,
       transactionsByUser: incoming.transactionsByUser ?? {},
       deletedIds: incoming.deletedIds ?? {},
     };
@@ -121,11 +125,21 @@ function mergeCloudStates(
     );
   }
 
+  const basePhotoAt = base.appPhotoUpdatedAt || 0;
+  const incomingPhotoAt = incoming.appPhotoUpdatedAt || 0;
+  const useIncomingPhoto = incomingPhotoAt >= basePhotoAt;
+  const appPhoto = useIncomingPhoto
+    ? incoming.appPhoto ?? base.appPhoto
+    : base.appPhoto ?? incoming.appPhoto;
+  const appPhotoUpdatedAt = Math.max(basePhotoAt, incomingPhotoAt);
+
   return {
     version: 1,
     updatedAt: Math.max(base.updatedAt || 0, incoming.updatedAt || 0, Date.now()),
     users,
     userUpdatedAt,
+    appPhoto,
+    appPhotoUpdatedAt,
     transactionsByUser,
     deletedIds,
   };

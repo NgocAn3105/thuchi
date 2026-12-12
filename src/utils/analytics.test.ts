@@ -22,12 +22,15 @@ import {
   formatNumberInput,
   parseAmountInput,
 } from './format';
+import { isImageValue } from './image';
 import {
+  DEFAULT_APP_PHOTO,
   DEFAULT_USERS,
   applyCloudWorkspaceState,
   buildCloudWorkspaceState,
   exportBackupJson,
   loadActiveUserId,
+  loadAppPhoto,
   loadTransactions,
   loadUserLastBackupAt,
   loadUserTransactions,
@@ -35,6 +38,7 @@ import {
   mergeTransactions,
   parseImportJson,
   saveActiveUserId,
+  saveAppPhoto,
   saveTransactions,
   saveUserLastBackupAt,
   saveUserTransactions,
@@ -342,5 +346,45 @@ describe('multi-device cloud sync', () => {
     expect(rebuilt.users[1].name).toBe('Bé Ong');
     expect(rebuilt.transactionsByUser.an).toHaveLength(2);
     expect(rebuilt.transactionsByUser.bee).toHaveLength(1);
+  });
+
+  it('syncs custom appPhoto and detects image avatar values', () => {
+    expect(isImageValue('data:image/jpeg;base64,abc')).toBe(true);
+    expect(isImageValue('/anhnen.png')).toBe(true);
+    expect(isImageValue('🐝')).toBe(false);
+
+    const cloud: CloudWorkspaceState = {
+      version: 1,
+      updatedAt: 2000,
+      users: DEFAULT_USERS,
+      userUpdatedAt: 1000,
+      appPhoto: '/anhnen.png',
+      appPhotoUpdatedAt: 1000,
+      transactionsByUser: { an: [], bee: [] },
+      deletedIds: {},
+    };
+
+    const customPhotoUrl = 'data:image/jpeg;base64,customPhoto';
+    const local: CloudWorkspaceState = {
+      ...cloud,
+      updatedAt: 3000,
+      appPhoto: customPhotoUrl,
+      appPhotoUpdatedAt: 2500,
+    };
+
+    const merged = mergeCloudStates(cloud, local);
+    expect(merged.appPhoto).toBe(customPhotoUrl);
+    expect(merged.appPhotoUpdatedAt).toBe(2500);
+
+    const mem = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+    expect(loadAppPhoto(fakeStorage)).toBe(DEFAULT_APP_PHOTO);
+    saveAppPhoto(customPhotoUrl, fakeStorage);
+    expect(loadAppPhoto(fakeStorage)).toBe(customPhotoUrl);
   });
 });
