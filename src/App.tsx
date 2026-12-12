@@ -155,7 +155,7 @@ export default function App() {
 
     const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (iconLink) {
-      iconLink.href = hasCustomIcon ? appIcon : '/icon-192.png';
+      iconLink.href = hasCustomIcon ? appIcon : '/icon-192.png?v=3';
     }
 
     const appleTouchLink = document.querySelector<HTMLLinkElement>(
@@ -163,7 +163,7 @@ export default function App() {
     );
     if (appleTouchLink) {
       if (!hasCustomIcon) {
-        appleTouchLink.href = '/apple-touch-icon.png';
+        appleTouchLink.href = '/apple-touch-icon.png?v=3';
       } else if (syncCode.length >= 4) {
         appleTouchLink.href = `/api/icon?code=${encodeURIComponent(syncCode)}&v=${versionTag}&size=180`;
       } else {
