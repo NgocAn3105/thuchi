@@ -24,12 +24,14 @@ import {
 } from './format';
 import { isImageValue } from './image';
 import {
+  DEFAULT_APP_ICON,
   DEFAULT_APP_PHOTO,
   DEFAULT_USERS,
   applyCloudWorkspaceState,
   buildCloudWorkspaceState,
   exportBackupJson,
   loadActiveUserId,
+  loadAppIcon,
   loadAppPhoto,
   loadTransactions,
   loadUserLastBackupAt,
@@ -38,6 +40,7 @@ import {
   mergeTransactions,
   parseImportJson,
   saveActiveUserId,
+  saveAppIcon,
   saveAppPhoto,
   saveTransactions,
   saveUserLastBackupAt,
@@ -365,15 +368,18 @@ describe('multi-device cloud sync', () => {
     };
 
     const customPhotoUrl = 'data:image/jpeg;base64,customPhoto';
+    const customIconUrl = 'data:image/png;base64,customIcon';
     const local: CloudWorkspaceState = {
       ...cloud,
       updatedAt: 3000,
       appPhoto: customPhotoUrl,
+      appIcon: customIconUrl,
       appPhotoUpdatedAt: 2500,
     };
 
     const merged = mergeCloudStates(cloud, local);
     expect(merged.appPhoto).toBe(customPhotoUrl);
+    expect(merged.appIcon).toBe(customIconUrl);
     expect(merged.appPhotoUpdatedAt).toBe(2500);
 
     const mem = new Map<string, string>();
@@ -384,7 +390,10 @@ describe('multi-device cloud sync', () => {
       },
     };
     expect(loadAppPhoto(fakeStorage)).toBe(DEFAULT_APP_PHOTO);
+    expect(loadAppIcon(fakeStorage)).toBe(DEFAULT_APP_ICON);
     saveAppPhoto(customPhotoUrl, fakeStorage);
+    saveAppIcon(customIconUrl, fakeStorage);
     expect(loadAppPhoto(fakeStorage)).toBe(customPhotoUrl);
+    expect(loadAppIcon(fakeStorage)).toBe(customIconUrl);
   });
 });

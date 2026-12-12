@@ -9,7 +9,12 @@ export function isImageValue(value: string): boolean {
 
 export function compressImageFile(
   file: File,
-  options: { maxSize: number; quality: number; squareCrop?: boolean }
+  options: {
+    maxSize: number;
+    quality: number;
+    squareCrop?: boolean;
+    mimeType?: 'image/jpeg' | 'image/png';
+  }
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -18,7 +23,7 @@ export function compressImageFile(
       const img = new Image();
       img.onerror = () => reject(new Error('File không phải ảnh hợp lệ.'));
       img.onload = () => {
-        const { maxSize, quality, squareCrop } = options;
+        const { maxSize, quality, squareCrop, mimeType = 'image/jpeg' } = options;
         let sx = 0;
         let sy = 0;
         let sw = img.width;
@@ -54,7 +59,7 @@ export function compressImageFile(
         }
 
         ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
-        resolve(canvas.toDataURL('image/jpeg', quality));
+        resolve(canvas.toDataURL(mimeType, quality));
       };
       img.src = String(reader.result);
     };

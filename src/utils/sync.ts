@@ -23,6 +23,7 @@ export function mergeCloudStates(
       users: incoming.users,
       userUpdatedAt: incoming.userUpdatedAt,
       appPhoto: incoming.appPhoto,
+      appIcon: incoming.appIcon,
       appPhotoUpdatedAt: incoming.appPhotoUpdatedAt,
       transactionsByUser: incoming.transactionsByUser,
       deletedIds: incoming.deletedIds ?? {},
@@ -76,13 +77,16 @@ export function mergeCloudStates(
     );
   }
 
-  // Choose newest app photo
+  // Choose newest app photo & square icon
   const basePhotoAt = base.appPhotoUpdatedAt ?? 0;
   const incomingPhotoAt = incoming.appPhotoUpdatedAt ?? 0;
   const useIncomingPhoto = incomingPhotoAt >= basePhotoAt;
   const appPhoto = useIncomingPhoto
     ? incoming.appPhoto ?? base.appPhoto
     : base.appPhoto ?? incoming.appPhoto;
+  const appIcon = useIncomingPhoto
+    ? incoming.appIcon ?? base.appIcon
+    : base.appIcon ?? incoming.appIcon;
   const appPhotoUpdatedAt = Math.max(basePhotoAt, incomingPhotoAt);
 
   return {
@@ -91,6 +95,7 @@ export function mergeCloudStates(
     users,
     userUpdatedAt,
     appPhoto,
+    appIcon,
     appPhotoUpdatedAt,
     transactionsByUser,
     deletedIds,

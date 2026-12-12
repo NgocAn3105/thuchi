@@ -5,7 +5,7 @@ import { DEFAULT_APP_PHOTO } from '../utils/storage';
 
 interface AppPhotoModalProps {
   appPhoto: string;
-  onChangePhoto: (nextPhotoUrl: string) => void;
+  onChangePhoto: (nextPhotoUrl: string, nextIconUrl: string) => void;
   onResetPhoto: () => void;
   onClose: () => void;
 }
@@ -30,11 +30,20 @@ export function AppPhotoModal({
 
     setLoading(true);
     try {
-      const dataUrl = await compressImageFile(file, {
-        maxSize: 960,
-        quality: 0.82,
-      });
-      onChangePhoto(dataUrl);
+      const [photoDataUrl, iconDataUrl] = await Promise.all([
+        compressImageFile(file, {
+          maxSize: 960,
+          quality: 0.82,
+          mimeType: 'image/jpeg',
+        }),
+        compressImageFile(file, {
+          maxSize: 192,
+          quality: 0.9,
+          squareCrop: true,
+          mimeType: 'image/png',
+        }),
+      ]);
+      onChangePhoto(photoDataUrl, iconDataUrl);
       onClose();
     } catch {
       setErrorMsg('Không thể xử lý ảnh này. Vui lòng thử ảnh khác.');
@@ -52,7 +61,7 @@ export function AppPhotoModal({
       >
         <div className="sheet-handle" />
         <div className="sheet-header">
-          <h3 className="sheet-title">Ảnh chính & Ảnh nền app</h3>
+          <h3 className="sheet-title">Ảnh chính, Ảnh nền & Icon app</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Đóng">
             <X size={18} />
           </button>
@@ -63,7 +72,7 @@ export function AppPhotoModal({
           alt="Ảnh chính Sổ Thu Chi"
           style={{
             width: '100%',
-            maxHeight: '55dvh',
+            maxHeight: '50dvh',
             objectFit: 'contain',
             borderRadius: 20,
             display: 'block',
@@ -115,6 +124,17 @@ export function AppPhotoModal({
             </button>
           )}
         </div>
+
+        <p
+          style={{
+            margin: '12px 0 0',
+            fontSize: 12,
+            lineHeight: 1.5,
+            color: 'var(--text-secondary)',
+          }}
+        >
+          Khi đổi ảnh, icon tab trình duyệt và file cài đặt app cập nhật ngay (và đồng bộ nếu bật mã đồng bộ). Riêng trên iPhone, do iOS khóa cố định icon đã ghim, bạn hãy xóa icon cũ ngoài màn hình chính rồi mở lại bằng Safari → <strong>Chia sẻ → Thêm vào MH chính</strong> để iOS hiện icon mới.
+        </p>
       </div>
     </div>
   );

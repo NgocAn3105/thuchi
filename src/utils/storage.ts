@@ -9,8 +9,10 @@ export const DELETED_IDS_STORAGE_KEY = 'so_thu_chi_deleted_ids_v1';
 export const SYNC_CODE_STORAGE_KEY = 'so_thu_chi_sync_code_v1';
 export const LAST_SYNC_STORAGE_KEY = 'so_thu_chi_last_sync_v1';
 export const APP_PHOTO_STORAGE_KEY = 'so_thu_chi_app_photo_v1';
+export const APP_ICON_STORAGE_KEY = 'so_thu_chi_app_icon_v1';
 export const APP_PHOTO_UPDATED_AT_KEY = 'so_thu_chi_app_photo_updated_at_v1';
 export const DEFAULT_APP_PHOTO = '/anhnen.png';
+export const DEFAULT_APP_ICON = '/apple-touch-icon.png';
 
 export const DEFAULT_USERS: UserProfile[] = [
   { id: 'an', name: 'An', avatar: '🧑🏻', color: '#007AFF' },
@@ -437,6 +439,28 @@ export function saveAppPhoto(
   }
 }
 
+export function loadAppIcon(storage: StorageLike | null = getBrowserStorage()): string {
+  if (!storage) return DEFAULT_APP_ICON;
+  try {
+    const val = storage.getItem(APP_ICON_STORAGE_KEY);
+    return val && val.trim() ? val : DEFAULT_APP_ICON;
+  } catch {
+    return DEFAULT_APP_ICON;
+  }
+}
+
+export function saveAppIcon(
+  iconUrl: string,
+  storage: StorageLike | null = getBrowserStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(APP_ICON_STORAGE_KEY, iconUrl);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function loadAppPhotoUpdatedAt(
   storage: StorageLike | null = getBrowserStorage()
 ): number {
@@ -477,6 +501,7 @@ export function buildCloudWorkspaceState(
     users,
     userUpdatedAt: loadUsersUpdatedAt(storage),
     appPhoto: loadAppPhoto(storage),
+    appIcon: loadAppIcon(storage),
     appPhotoUpdatedAt: loadAppPhotoUpdatedAt(storage),
     transactionsByUser,
     deletedIds: loadDeletedIds(storage),
@@ -491,6 +516,9 @@ export function applyCloudWorkspaceState(
   saveUsersUpdatedAt(state.userUpdatedAt, storage);
   if (state.appPhoto) {
     saveAppPhoto(state.appPhoto, storage);
+  }
+  if (state.appIcon) {
+    saveAppIcon(state.appIcon, storage);
   }
   if (typeof state.appPhotoUpdatedAt === 'number') {
     saveAppPhotoUpdatedAt(state.appPhotoUpdatedAt, storage);

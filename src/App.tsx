@@ -30,12 +30,15 @@ import type {
 } from './types';
 import { getCurrentTimeStr, getTodayDateStr } from './utils/date';
 import {
+  DEFAULT_APP_ICON,
   DEFAULT_APP_PHOTO,
   applyCloudWorkspaceState,
   buildCloudWorkspaceState,
   createTransactionId,
   loadActiveUserId,
+  loadAppIcon,
   loadAppPhoto,
+  loadAppPhotoUpdatedAt,
   loadDeletedIds,
   loadLastSyncAt,
   loadSyncCode,
@@ -44,6 +47,7 @@ import {
   loadUsers,
   mergeTransactions,
   saveActiveUserId,
+  saveAppIcon,
   saveAppPhoto,
   saveAppPhotoUpdatedAt,
   saveDeletedIds,
@@ -54,6 +58,7 @@ import {
   saveUsers,
   saveUsersUpdatedAt,
 } from './utils/storage';
+import { normalizeSyncCode } from './utils/sync';
 
 const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
   expense: {
@@ -78,9 +83,27 @@ const TAB_TITLES: Record<TabKey, { title: string; subtitle: string }> = {
   },
 };
 
+function getInitialSyncCode(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = normalizeSyncCode(params.get('sync') ?? '');
+    if (fromUrl.length >= 4) {
+      saveSyncCode(fromUrl);
+      return fromUrl;
+    }
+  } catch {
+    // Ignore URL query parse issues
+  }
+  return loadSyncCode();
+}
+
 export default function App() {
   const [users, setUsers] = useState<UserProfile[]>(() => loadUsers());
   const [appPhoto, setAppPhoto] = useState<string>(() => loadAppPhoto());
+  const [appIcon, setAppIcon] = useState<string>(() => loadAppIcon());
+  const [appPhotoUpdatedAt, setAppPhotoUpdatedAt] = useState<number>(() =>
+    loadAppPhotoUpdatedAt()
+  );
   const [activeUserId, setActiveUserId] = useState<string>(() =>
     loadActiveUserId(loadUsers())
   );
@@ -92,9 +115,9 @@ export default function App() {
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(() =>
     loadUserLastBackupAt(loadActiveUserId(loadUsers()))
   );
-  const [syncCode, setSyncCode] = useState<string>(() => loadSyncCode());
+  const [syncCode, setSyncCode] = useState<string>(() => getInitialSyncCode());
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
-    loadSyncCode() ? 'syncing' : 'disabled'
+    getInitialSyncCode() ? 'syncing' : 'disabled'
   );
   const [syncError, setSyncError] = useState('');
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(() => loadLastSyncAt());
@@ -125,11 +148,37 @@ export default function App() {
 
   useEffect(() => {
     saveAppPhoto(appPhoto);
+    saveAppIcon(appIcon);
+
+    const hasCustomIcon = appPhoto !== DEFAULT_APP_PHOTO && appIcon !== DEFAULT_APP_ICON;
+    const versionTag = appPhotoUpdatedAt || Date.now();
+
     const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (iconLink) {
-      iconLink.href = appPhoto === DEFAULT_APP_PHOTO ? '/icon-192.png' : appPhoto;
+      iconLink.href = hasCustomIcon ? appIcon : '/icon-192.png';
     }
-  }, [appPhoto]);
+
+    const appleTouchLink = document.querySelector<HTMLLinkElement>(
+      'link[rel="apple-touch-icon"]'
+    );
+    if (appleTouchLink) {
+      if (!hasCustomIcon) {
+        appleTouchLink.href = '/apple-touch-icon.png';
+      } else if (syncCode.length >= 4) {
+        appleTouchLink.href = `/api/icon?code=${encodeURIComponent(syncCode)}&v=${versionTag}&size=180`;
+      } else {
+        appleTouchLink.href = appIcon;
+      }
+    }
+
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (manifestLink) {
+      manifestLink.href =
+        syncCode.length >= 4
+          ? `/api/manifest?code=${encodeURIComponent(syncCode)}&v=${versionTag}`
+          : '/manifest.webmanifest';
+    }
+  }, [appPhoto, appIcon, appPhotoUpdatedAt, syncCode]);
 
   useEffect(() => {
     saveActiveUserId(activeUserId);
@@ -209,6 +258,12 @@ export default function App() {
       setUsers(payload.state.users);
       if (payload.state.appPhoto) {
         setAppPhoto(payload.state.appPhoto);
+      }
+      if (payload.state.appIcon) {
+        setAppIcon(payload.state.appIcon);
+      }
+      if (typeof payload.state.appPhotoUpdatedAt === 'number') {
+        setAppPhotoUpdatedAt(payload.state.appPhotoUpdatedAt);
       }
       const mergedActiveTxs =
         payload.state.transactionsByUser?.[activeUserIdRef.current] ?? [];
@@ -314,18 +369,24 @@ export default function App() {
     showToast('Đã cập nhật tài khoản');
   };
 
-  const handleChangeAppPhoto = (nextPhotoUrl: string) => {
-    saveAppPhotoUpdatedAt(Date.now());
+  const handleChangeAppPhoto = (nextPhotoUrl: string, nextIconUrl: string) => {
+    const now = Date.now();
+    saveAppPhotoUpdatedAt(now);
+    setAppPhotoUpdatedAt(now);
     setAppPhoto(nextPhotoUrl);
+    setAppIcon(nextIconUrl);
     markLocalChanged();
-    showToast('Đã cập nhật ảnh chính & ảnh nền app');
+    showToast('Đã cập nhật ảnh chính, ảnh nền & icon app');
   };
 
   const handleResetAppPhoto = () => {
-    saveAppPhotoUpdatedAt(Date.now());
+    const now = Date.now();
+    saveAppPhotoUpdatedAt(now);
+    setAppPhotoUpdatedAt(now);
     setAppPhoto(DEFAULT_APP_PHOTO);
+    setAppIcon(DEFAULT_APP_ICON);
     markLocalChanged();
-    showToast('Đã khôi phục ảnh mặc định');
+    showToast('Đã khôi phục ảnh & icon mặc định');
   };
 
   const handleAddTransaction = (payload: {

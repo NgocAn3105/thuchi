@@ -40,6 +40,7 @@ export interface CloudWorkspaceState {
   users: UserProfile[];
   userUpdatedAt: number;
   appPhoto?: string;
+  appIcon?: string;
   appPhotoUpdatedAt?: number;
   transactionsByUser: Record<string, Transaction[]>;
   deletedIds: Record<string, number>;
